@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Poll GitHub and deploy the tested main revision on the Planner VPS."""
+
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+
+ROOT = Path.home() / ".local/share/planner-release"
+REMOTE = "https://github.com/VeraIrvin/Calendar.git"
+API = "https://api.github.com/repos/VeraIrvin/Calendar/actions/workflows/ci.yml/runs"
+BRANCH = "refs/heads/main"
+MANIFEST = "compose.prod.yaml"
+READINESS = "http://172.18.0.1:18080/health/ready"
+ROUTE_COMMAND = "/usr/local/sbin/planner-route"
+
+
+def command(*args, capture=False, env=None):
+    return subprocess.run(
+        args, check=True, text=True, stdout=subprocess.PIPE if capture else None, env=env
+    ).stdout
+
+
+def main_head():
+    response = command("git", "ls-remote", "--exit-code", REMOTE, BRANCH, capture=True)
+    sha, ref = response.strip().split("\t")
+    if ref != BRANCH or not re.fullmatch(r"[a-f0-9]{40}", sha):
+        raise ValueError("Unexpected response from the Calendar repository.")
+    return sha
+
+
+def ci_passed(sha):
+    url = f"{API}?branch=main&event=push&head_sha={sha}&per_page=1"
+    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        runs = json.load(response)["workflow_runs"]
+    return bool(runs) and (
+        runs[0]["head_sha"] == sha
+        and runs[0]["head_branch"] == "main"
+        and runs[0]["event"] == "push"
+        and runs[0]["conclusion"] == "success"
+        and runs[0]["head_repository"]["full_name"] == "VeraIrvin/Calendar"
+    )
+
+
+def stage(sha):
+    mirror = ROOT / "source.git"
+    if not mirror.exists():
+        command("git", "init", "--bare", str(mirror))
+    git = ("git", f"--git-dir={mirror}")
+    releases = ROOT / "releases"
+    releases.mkdir(exist_ok=True)
+    release = releases / sha
+    if release.is_dir():
+        if command("git", "-C", str(release), "rev-parse", "HEAD", capture=True).strip() != sha:
+            raise RuntimeError(f"Staged revision does not match {sha}.")
+        if command("git", "-C", str(release), "status", "--porcelain", capture=True):
+            raise RuntimeError(f"Staged revision {sha} has local changes.")
+        return release
+    command(*git, "fetch", "--no-tags", REMOTE, BRANCH)
+    if command(*git, "rev-parse", "FETCH_HEAD", capture=True).strip() != sha:
+        return None
+    command(*git, "worktree", "add", "--detach", str(release), sha)
+    return release
+
+
+def compose(release, *args, capture=False):
+    env = {**os.environ, "DOCKER_HOST": f"unix:///run/user/{os.getuid()}/podman/podman.sock"}
+    return command(
+        "docker", "compose", "--project-name", "planner-production",
+        "--env-file", "/dev/null", "-f", str(release / MANIFEST), *args,
+        capture=capture, env=env,
+    )
+
+
+def prepare(release):
+    config = json.loads(compose(release, "config", "--no-env-resolution", "--format", "json", capture=True))
+    for service in config["services"].values():
+        if "build" in service or not re.fullmatch(r"[^@\s]+@sha256:[a-f0-9]{64}", service.get("image", "")):
+            raise ValueError("Production Compose services must use prebuilt images pinned by digest.")
+    compose(release, "pull", "--policy", "missing")
+
+
+def start(release):
+    compose(release, "up", "-d", "--no-build", "--pull", "never", "--wait",
+            "--wait-timeout", "90", "--remove-orphans")
+    for _ in range(15):
+        result = subprocess.run(
+            ("curl", "--noproxy", "*", "--silent", "--max-time", "3",
+             "--output", "/dev/null", "--write-out", "%{http_code}", READINESS),
+            text=True, stdout=subprocess.PIPE,
+        )
+        if result.returncode == 0 and result.stdout == "200":
+            return
+        time.sleep(2)
+    raise RuntimeError("Planner readiness endpoint did not return HTTP 200.")
+
+
+def save(state):
+    temporary = ROOT / "state.tmp"
+    temporary.write_text(json.dumps(state) + "\n")
+    temporary.replace(ROOT / "state.json")
+
+
+def rollback(state):
+    failed = state["pending"]
+    if state.get("active"):
+        start(ROOT / "releases" / state["active"])
+    else:
+        command("sudo", "-n", ROUTE_COMMAND, "calendar-off")
+        compose(ROOT / "releases" / failed, "down", "--remove-orphans")
+    save({**state, "pending": None, "handled": failed, "result": "rolled_back"})
+    print(f"Rolled back {failed}.", flush=True)
+
+
+def release_main():
+    ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (ROOT / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        path = ROOT / "state.json"
+        state = json.loads(path.read_text()) if path.exists() else {}
+        if state.get("pending"):
+            rollback(state)
+            return
+        sha = main_head()
+        if sha == state.get("handled") or not ci_passed(sha):
+            return
+        release = stage(sha)
+        if release is None:
+            return
+        if not (release / MANIFEST).is_file():
+            save({**state, "handled": sha, "result": "staged"})
+            print(f"Staged tested revision {sha}; waiting for {MANIFEST}.", flush=True)
+            return
+
+        prepare(release)
+        if main_head() != sha:
+            return
+        in_progress = {**state, "pending": sha}
+        save(in_progress)
+        try:
+            start(release)
+            command("sudo", "-n", ROUTE_COMMAND, "calendar-on")
+        except (RuntimeError, subprocess.CalledProcessError):
+            rollback(in_progress)
+            raise
+        save({"active": sha, "handled": sha, "pending": None, "result": "deployed"})
+        print(f"Deployed {sha}.", flush=True)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        release_main()
+    except BlockingIOError:
+        sys.exit("Another Planner release is already running.")

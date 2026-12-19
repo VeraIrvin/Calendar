@@ -1,0 +1,11 @@
+[Unit]
+Description=Deploy a tested Planner release
+After=podman.socket
+Requires=podman.socket
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/bin/planner-release.py
+Environment=GIT_TERMINAL_PROMPT=0
+UMask=0077
+TimeoutStartSec=20min
