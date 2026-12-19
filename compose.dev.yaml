@@ -1,0 +1,17 @@
+name: planner-dev
+services:
+  db:
+    image: docker.io/library/postgres:18.7
+    environment:
+      POSTGRES_DB: ${PLANNER_DB_NAME:-planner}
+      POSTGRES_USER: ${PLANNER_DB_USER:-planner}
+      POSTGRES_PASSWORD: ${PLANNER_DB_PASSWORD:?Set PLANNER_DB_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${PLANNER_DB_PORT:-55432}:5432"
+    volumes:
+      - ./.local/postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 20
