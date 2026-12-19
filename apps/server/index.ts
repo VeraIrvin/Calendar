@@ -3,8 +3,9 @@ import { migrate, pool } from './db.js';
 
 const origin = process.env.PLANNER_ORIGIN ?? 'http://127.0.0.1:5173';
 await migrate();
-const initialHash = process.env.PLANNER_INITIAL_PASSWORD_HASH;
-if (initialHash) {
+const initialSeed = process.env.PLANNER_INITIAL_PASSWORD_HASH_B64;
+if (initialSeed) {
+  const initialHash = Buffer.from(initialSeed, 'base64').toString('utf8');
   const username = process.env.PLANNER_INITIAL_USERNAME;
   if (!username || !/^[a-z0-9._-]{3,48}$/.test(username) || !initialHash.startsWith('$argon2id$')) {
     throw new Error('Invalid initial owner configuration.');
