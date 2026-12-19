@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  postgres:
+    name: PostgreSQL smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate Compose and test database access
+        shell: bash
+        run: |
+          install -d -m 700 .local
+          install -d -m 755 .local/postgres
+          export PLANNER_DB_PASSWORD
+          PLANNER_DB_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$PLANNER_DB_PASSWORD"
+          trap 'docker compose -f compose.dev.yaml down' EXIT
+
+          docker compose -f compose.dev.yaml config --quiet
+          if ! docker compose -f compose.dev.yaml up -d --wait --wait-timeout 90; then
+            docker compose -f compose.dev.yaml logs --no-color db
+            exit 1
+          fi
+
+          result=$(
+            docker compose -f compose.dev.yaml exec -T db sh -euc '
+              export PGPASSWORD="$POSTGRES_PASSWORD"
+              psql -X -qwAt -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+                -v ON_ERROR_STOP=1 -c "
+                  CREATE TEMP TABLE planner_ci_check (id integer);
+                  INSERT INTO planner_ci_check VALUES (42);
+                  SELECT id FROM planner_ci_check;
+                "
+            '
+          )
+          test "$result" = 42
