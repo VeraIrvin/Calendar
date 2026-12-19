@@ -49,12 +49,19 @@ test('owner can create, edit and delete events with protected and versioned writ
   const first = await app.inject({ method: 'POST', url: api + '/events', headers, payload: { id, event: entry } });
   assert.equal(first.statusCode, 201);
   assert.equal((await app.inject({ method: 'POST', url: api + '/events', headers, payload: { id, event: entry } })).statusCode, 200);
+  const vacation = { title: 'Период', kind: 'period', date: '2026-12-20', endDate: '2027-01-03', color: 'blue',
+    unavailability: { from: '2026-12-24', through: '2027-01-02' },
+  };
   assert.equal((await app.inject({ method: 'POST', url: api + '/events', headers,
-    payload: { id: period, event: { title: 'Период', kind: 'period', date: '2026-12-20', endDate: '2027-01-03', color: 'blue' } } })).statusCode, 201);
+    payload: { id: period, event: { ...vacation, unavailability: { ...vacation.unavailability, through: '2027-01-04' } } } })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'POST', url: api + '/events', headers,
+    payload: { id: period, event: vacation } })).statusCode, 201);
   const read = await app.inject({ url: calendar, headers });
   assert.equal(read.statusCode, 200);
   assert.equal(read.json().entries.find((row: { id: string }) => row.id === id).startTime, '12:00');
-  assert.ok(read.json().entries.some((row: { id: string }) => row.id === period));
+  assert.deepEqual(read.json().entries.find((row: { id: string }) => row.id === period).unavailability, vacation.unavailability);
+  assert.equal((await app.inject({ method: 'PUT', url: api + '/events/' + period, headers,
+    payload: { version: 1, event: { ...vacation, unavailability: null } } })).json().unavailability, null);
   assert.equal((await app.inject({ method: 'PUT', url: api + '/events/' + id, headers,
     payload: { version: 1, event: { ...entry, title: 'Изменено' } } })).json().version, 2);
   assert.equal((await app.inject({ method: 'DELETE', url: api + '/events/' + id, headers, payload: { version: 1 } })).statusCode, 409);
@@ -117,6 +124,14 @@ test('weekly series keep their marker, exceptions and historical hours across ru
     payload: { version: 5, scope: 'following' } })).statusCode, 204);
   assert.equal((await entries('2027-04')).length, 0);
   assert.ok((await entries('2027-03')).some((row: { date: string }) => row.date === '2027-03-01'));
+  assert.equal((await app.inject({ method: 'DELETE', url: base, headers, payload: { version: 5 } })).statusCode, 409);
+  assert.equal((await app.inject({ method: 'DELETE', url: base, headers, payload: { version: 6 } })).statusCode, 204);
+  assert.equal((await entries('2027-03')).length, 0);
+  const remaining = await pool.query(`
+    SELECT 1 FROM planner_series_exception WHERE series_id=$1
+    UNION ALL SELECT 1 FROM planner_series_rule WHERE series_id=$1
+  `, [seriesId]);
+  assert.equal(remaining.rowCount, 0);
   await app.inject({ method: 'POST', url: api + '/auth/logout', headers });
 });
 

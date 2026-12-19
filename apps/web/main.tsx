@@ -8,12 +8,16 @@ import type { Entry } from '../../packages/domain/calendar.js';
 import { api, ApiError, description } from './api.js';
 import { Dialog } from './dialog.js';
 import { Editor, MarkerEditor, EventMarker, weekdays } from './editor.js';
+import { useEventDrag } from './event-drag.js';
 import './style.css';
 
 const cap = (text: string) => text[0].toUpperCase() + text.slice(1);
 const monthLabel = (date: Temporal.PlainDate) => cap(date.toLocaleString('ru-RU', { month: 'long', year: 'numeric' }).replace(/\s*г\.$/, ''));
 const shortDate = (date: Temporal.PlainDate) => date.toLocaleString('ru-RU', { day: 'numeric', month: 'long' });
 const clock = (event: Entry) => event.kind === 'timed' ? `${event.startTime}–${event.endTime}` : event.kind === 'period' ? 'Период' : 'Без времени';
+const visibleEventsPerDay = 5;
+const unavailableOn = (entries: Entry[], day: string) =>
+  entries.some(({ unavailability }) => unavailability && unavailability.from <= day && day <= unavailability.through);
 
 function Brand() {
   return <div className="brand"><span className="brand-icon" aria-hidden="true"><span className="air-symbol" /></span><span>Planner</span></div>;
@@ -84,6 +88,7 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
   const [month, setMonth] = useState(() => today().toString().slice(0, 7));
   const [entries, setEntries] = useState<Entry[]>([]);
   const [error, setError] = useState('');
+  const [moveError, setMoveError] = useState('');
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [editor, setEditor] = useState<{ entry?: Entry } | null>(null);
@@ -91,11 +96,13 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
   const [picker, setPicker] = useState(false);
   const [mobileDay, setMobileDay] = useState(false);
   const touch = useRef<{ x: number; y: number } | null>(null);
+  const moving = useRef(false);
   const details = useRef<HTMLElement>(null);
   const selectedCell = useRef<HTMLButtonElement>(null);
   const days = monthGrid(month);
   const currentKey = current.toString();
   const active = Temporal.PlainDate.from(selected);
+  const drag = useEventDrag((entry, source, target) => { void moveEvent(entry, source, target); });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -152,6 +159,38 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
   function shift(amount: number) {
     select(Temporal.PlainDate.from(month + '-01').add({ months: amount }));
   }
+
+  async function moveEvent(entry: Entry, source: string, target: string) {
+    if (moving.current) return;
+    moving.current = true;
+    setMoveError('');
+    try {
+      const days = Temporal.PlainDate.from(source).until(target).days;
+      const { id, version, series, startTime, endTime, ...fields } = entry;
+      const shiftDay = (day: string) => Temporal.PlainDate.from(day).add({ days }).toString();
+      const event = {
+        ...fields, date: shiftDay(entry.date), endDate: shiftDay(entry.endDate),
+        startTime: startTime ?? undefined, endTime: endTime ?? undefined,
+      };
+      if (event.unavailability) {
+        event.unavailability = { from: shiftDay(event.unavailability.from), through: shiftDay(event.unavailability.through) };
+      }
+      if (series) {
+        await api(`/series/${series.id}/occurrences/${series.originalDate}`, 'PUT', { version, scope: 'single', event });
+      } else {
+        await api('/events/' + id, 'PUT', { version, event });
+      }
+      select(Temporal.PlainDate.from(target));
+      setRevision(value => value + 1);
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) signedOut();
+      else {
+        setMoveError(description(failure));
+        setRevision(value => value + 1);
+      }
+    } finally { moving.current = false; }
+  }
+
   const dayEntries = (key: string) => entries.filter(item => item.date <= key && visibleEnd(item) >= key);
   const selectedEntries = dayEntries(selected);
   return <div className="shell">
@@ -179,8 +218,12 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
       <div className="workspace-grid">
         <section className="calendar-card" aria-label="Календарь на месяц">
           <div className="weekday-row">{weekdays.map(name => <span key={name}>{name}</span>)}</div>
-          <div className="month-grid"
-            onTouchStart={event => { const point = event.touches[0]; touch.current = { x: point.clientX, y: point.clientY }; }}
+          <div className={drag.preview ? 'month-grid is-dragging' : 'month-grid'}
+            onTouchStart={event => {
+              const point = event.touches[0];
+              touch.current = event.target instanceof Element && event.target.closest('.event-chip') ? null
+                : { x: point.clientX, y: point.clientY };
+            }}
             onTouchEnd={event => {
               const point = event.changedTouches[0];
               if (touch.current && Math.abs(point.clientX - touch.current.x) > 65
@@ -191,26 +234,36 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
             {days.map(date => {
               const key = date.toString();
               const items = dayEntries(key);
-              return <button key={key} className={`day ${key.slice(0, 7) === month ? '' : ' outside'} ${key === selected ? ' selected' : ''}`}
-                ref={key === selected ? selectedCell : undefined}
-                aria-label={`${shortDate(date)}, событий: ${items.length}`} aria-pressed={key === selected}
-                aria-current={key === currentKey ? 'date' : undefined} onClick={() => select(date, true)}>
-                <span className={`day-number ${key === currentKey ? 'current' : ''}`}>{date.day}</span>
+              const overflow = items.length - visibleEventsPerDay;
+              const unavailable = unavailableOn(items, key);
+              return <div key={key} data-calendar-day={key} className={`day ${key.slice(0, 7) === month ? '' : ' outside'} ${key === selected ? ' selected' : ''}${drag.preview?.target === key ? ' drop-target' : ''}${unavailable ? ' unavailable' : ''}`}>
+                <button className={`day-number ${key === currentKey ? 'current' : ''}`}
+                  ref={key === selected ? selectedCell : undefined}
+                  aria-label={`${shortDate(date)}, событий: ${items.length}${unavailable ? ', недоступна' : ''}`} aria-pressed={key === selected}
+                  aria-current={key === currentKey ? 'date' : undefined} onClick={() => select(date, true)}>{date.day}</button>
                 <span className="cell-entries">
-                  {items.slice(0, 2).map(item => <span key={item.id} className="event-chip">
+                  {items.slice(0, visibleEventsPerDay).map(item => <button key={item.id} className="event-chip" type="button" title={item.title}
+                    onPointerDown={event => { if (!moving.current) drag.start(event, item, key); }}
+                    onPointerMove={drag.track} onPointerUp={event => drag.finish(event, true)}
+                    onPointerCancel={drag.finish} onLostPointerCapture={drag.finish} onContextMenu={event => event.preventDefault()}
+                    onClick={event => { if (!event.detail || !drag.suppressedClick.current) setEditor({ entry: item }); }}>
                     <EventMarker color={item.color} emoji={item.series?.emoji} />
                     <span className="chip-label">{item.kind === 'timed' && item.date === key && <span className="chip-time">{item.startTime} </span>}{item.title}</span>
-                  </span>)}
-                  {items.length > 2 && <span className="overflow-count">+{items.length - 2}</span>}
+                  </button>)}
+                  {overflow > 0 && <span className="overflow-count">+{overflow}</span>}
                 </span>
-              </button>;
+              </div>;
             })}
           </div>
           {error && <p className="calendar-error error" role="alert">{error} <button className="text-button" onClick={() => setRevision(x => x + 1)}>Повторить</button></p>}
+          {moveError && <p className="calendar-error error" role="alert">{moveError}</p>}
         </section>
         <section className={`day-card ${mobileDay ? ' day-open' : ''}`} aria-label="Детали дня" ref={details}>
           <div className="day-header">
-            <h2>{cap(active.toLocaleString('ru-RU', { weekday: 'long', month: 'long', day: 'numeric' }))}</h2>
+            <div className="day-caption">
+              <h2>{cap(active.toLocaleString('ru-RU', { weekday: 'long', month: 'long', day: 'numeric' }))}</h2>
+              {unavailableOn(selectedEntries, selected) && <span className="unavailable-label">Недоступна</span>}
+            </div>
             <div className="day-actions">
               <MoscowClock setCurrent={setCurrent} />
               <button className="icon mobile-close" aria-label="Закрыть день" onClick={() => {
@@ -230,6 +283,11 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
               </li>)}</ul> : <p className="empty">Свободный день</p>}
         </section>
       </div>
+      {drag.preview && <div className="drag-preview" aria-hidden="true"
+        style={{ left: Math.max(6, Math.min(drag.preview.x + 12, window.innerWidth - 180)), top: drag.preview.y + 12 }}>
+        <EventMarker color={drag.preview.entry.color} emoji={drag.preview.entry.series?.emoji} />
+        <span className="chip-label">{drag.preview.entry.title}</span>
+      </div>}
       {editor && <Editor selected={selected} entry={editor.entry} close={() => setEditor(null)} unauthorized={signedOut}
         saved={value => {
           setEditor(null);

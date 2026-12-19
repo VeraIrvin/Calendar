@@ -164,6 +164,14 @@ export async function registerSeries(calendar: FastifyInstance) {
     return rowCount ? reply.code(204).send() : conflict(reply);
   });
 
+  calendar.delete('/series/:id', async (request, reply) => {
+    const params = id.safeParse(request.params);
+    const input = z.object({ version }).strict().safeParse(request.body);
+    if (!params.success || !input.success) return invalid(reply);
+    const { rowCount } = await pool.query('DELETE FROM planner_series WHERE id=$1 AND version=$2', [params.data.id, input.data.version]);
+    return rowCount ? reply.code(204).send() : conflict(reply);
+  });
+
   calendar.put('/series/:id/occurrences/:date', async (request, reply) => {
     const params = occurrence.safeParse(request.params);
     const input = edit.safeParse(request.body);

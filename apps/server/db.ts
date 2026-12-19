@@ -95,6 +95,15 @@ const migrations = [`
 `, `
   ALTER TABLE planner_series_rule
     ADD COLUMN week_interval integer NOT NULL DEFAULT 1 CHECK (week_interval >= 1);
+`, `
+  ALTER TABLE planner_event
+    ADD COLUMN unavailable_from date,
+    ADD COLUMN unavailable_through date,
+    ADD CONSTRAINT planner_event_unavailability CHECK (
+      (unavailable_from IS NULL AND unavailable_through IS NULL)
+      OR (kind IN ('note', 'period') AND unavailable_from IS NOT NULL AND unavailable_through IS NOT NULL
+          AND starts_on <= unavailable_from AND unavailable_from <= unavailable_through AND unavailable_through <= ends_on)
+    );
 `];
 
 export async function migrate() {

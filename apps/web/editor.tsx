@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { CalendarDays, Clock3, Repeat2, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
 import { colors, durationMinutes, endAfter, eventInput, markerInput, maxWeekInterval, seriesInput, timedInput, weekIntervalInput } from '../../packages/domain/calendar.js';
-import type { Color, Entry } from '../../packages/domain/calendar.js';
+import type { Color, Entry, EventInput } from '../../packages/domain/calendar.js';
 import { api, ApiError, description } from './api.js';
 import { Dialog } from './dialog.js';
 import { EmojiPicker } from './emoji-picker.js';
@@ -13,7 +13,7 @@ const colorNames: Record<Color, string> = { violet: 'Лавандовый', rose
 const lengths = [[30, '30 мин'], [60, '1 час'], [90, '1,5 часа'], [120, '2 часа'], [180, '3 часа']] as const;
 const shortDate = (date: string) => Temporal.PlainDate.from(date).toLocaleString('ru-RU', { day: 'numeric', month: 'long' });
 type Display = { color: Color; emoji: string };
-type Panel = 'dates' | 'time' | 'repeat' | 'marker' | 'emoji';
+type Panel = 'dates' | 'time' | 'repeat' | 'marker' | 'emoji' | 'unavailable';
 
 export function EventMarker({ color, emoji }: { color: Color; emoji?: string | null }) {
   return <span className={`event-marker ${color}`} aria-hidden="true">{emoji
@@ -95,6 +95,10 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
   const [week, setWeek] = useState(() => entry?.series?.weekdays ?? [Temporal.PlainDate.from(selected).dayOfWeek]);
   const [weekInterval, setWeekInterval] = useState<number | ''>(entry?.series?.weekInterval ?? 1);
   const [display, setDisplay] = useState<Display>({ color: entry?.color ?? 'violet', emoji: '' });
+  const [unavailable, setUnavailable] = useState<EventInput['unavailability'] | 'full'>(() => {
+    const range = entry?.unavailability;
+    return range && range.from === entry.date && range.through === entry.endDate ? 'full' : range ?? null;
+  });
   const [scope, setScope] = useState<'single' | 'following'>('single');
   const [panel, setPanel] = useState<Panel | null>(null);
   const [error, setError] = useState('');
@@ -103,6 +107,12 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
   const series = entry?.series;
   const shorthand = !time && !period ? /^(.*\S)\s+((?:[01]\d|2[0-3]):[0-5]\d)$/.exec(title.trim()) : null;
   const beginning = period ? '' : time || shorthand?.[2] || '';
+  const lastDay = period && last >= date ? last : date;
+  const insideEntry = (day: string) => day < date ? date : day > lastDay ? lastDay : day;
+  const unavailableRange = unavailable && !beginning && !repeat
+    ? unavailable === 'full' || !period ? { from: date, through: lastDay }
+      : { from: insideEntry(unavailable.from), through: insideEntry(unavailable.through) }
+    : null;
   const shownEnd = date && beginning && minutes ? endAfter(date, beginning, minutes) : null;
   const scheduleDateLocked = !!series && scope === 'following';
   const dateLabel = date ? shortDate(date) + (period && last && last !== date ? ' — ' + shortDate(last) : '') : 'Выбрать дату';
@@ -140,6 +150,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (confirm || busy) return;
     if (beginning && (!minutes || !shownEnd)) { setError('Укажи длительность.'); return; }
     if (repeat && !beginning) { setError('Укажи время начала серии.'); setPanel('time'); return; }
     if (repeat && (!week.length || (minutes && minutes > 1440))) {
@@ -155,7 +166,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
       title: shorthand?.[1] ?? title,
       kind: period ? 'period' : beginning ? 'timed' : 'note',
       date, endDate: period ? last : shownEnd?.endDate ?? date, color: display.color,
-      startTime: beginning || undefined, endTime: shownEnd?.endTime, notes: entry?.notes,
+      startTime: beginning || undefined, endTime: shownEnd?.endTime, notes: entry?.notes, unavailability: unavailableRange,
     });
     if (!candidate.success) {
       setError(candidate.error.issues.find(issue => issue.code === 'custom')?.message ?? 'Заполни название, дату и время.');
@@ -202,7 +213,21 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
         {!period && <button className="option" type="button" aria-expanded={panel === 'time'} onClick={() => toggle('time')}><Clock3 size={15} />{timeLabel}</button>}
         {!period && (!entry || scope === 'following') && <button className="option" type="button" aria-expanded={panel === 'repeat'}
           onClick={() => toggle('repeat')}><Repeat2 size={15} />{repeatLabel}</button>}
+        {!repeat && !beginning && <label className="check-label availability-toggle">
+          <input type="checkbox" checked={!!unavailableRange} onChange={event => {
+            setUnavailable(event.target.checked ? 'full' : null);
+            if (period) setPanel(event.target.checked ? 'unavailable' : 'dates');
+          }} /> Недоступность
+        </label>}
+        {period && unavailableRange && <button className="option" type="button" aria-expanded={panel === 'unavailable'}
+          onClick={() => toggle('unavailable')}>{shortDate(unavailableRange.from)} — {shortDate(unavailableRange.through)}</button>}
       </div>
+      {panel === 'unavailable' && period && unavailableRange && <div className="editor-panel form-grid">
+        <label>Недоступна с<input type="date" min={date} max={unavailableRange.through} required value={unavailableRange.from}
+          onChange={event => { if (event.target.value) setUnavailable({ ...unavailableRange, from: event.target.value }); }} /></label>
+        <label>Недоступна по<input type="date" min={unavailableRange.from} max={lastDay} required value={unavailableRange.through}
+          onChange={event => { if (event.target.value) setUnavailable({ ...unavailableRange, through: event.target.value }); }} /></label>
+      </div>}
       {(panel === 'marker' || panel === 'emoji') && <div className="editor-panel">
         <MarkerFields key={panel} value={display} change={setDisplay} series={repeat} openEmoji={panel === 'emoji'} />
       </div>}
@@ -214,7 +239,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
       </div>}
       {panel === 'time' && !period && <div className="editor-panel">
         <div className="form-options" aria-label="Быстрое время">
-          {['09:00', '12:00', '18:00'].map(value => <button key={value} className="option" type="button" aria-pressed={beginning === value}
+          {['12:00', '15:00', '18:00', '20:00'].map(value => <button key={value} className="option" type="button" aria-pressed={beginning === value}
             onClick={() => {
               if (shorthand) setTitle(shorthand[1]);
               setTime(value);
@@ -253,14 +278,22 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
         {repeat && !series && <button className="text-button" type="button" onClick={() => setPanel('emoji')}>Выбрать эмодзи серии</button>}
       </div>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="form-actions">
-        {entry && (confirm
-          ? <button className="danger" type="button" disabled={busy} onClick={() => void request(occurrenceUrl ?? '/events/' + entry.id,
-            'DELETE', { version: entry.version, ...(series ? { scope } : {}) }, selected)}>Да, удалить</button>
-          : <button className="text-button delete" type="button" onClick={() => setConfirm(true)}>Удалить</button>)}
-        {confirm && series && <p className="delete-caption">{scope === 'following' ? 'Удалятся выбранное событие и все следующие.' : 'Удалится только выбранное событие.'}</p>}
+      {confirm && entry ? <div className="editor-panel" role="group" aria-label="Подтверждение удаления">
+        <p>{series ? 'Какие события удалить?' : 'Удалить событие?'}</p>
+        {series && <p className="delete-caption">При удалении всей серии исчезнут и прошлые события.</p>}
+        <div className="form-options">
+          <button className="danger" type="button" disabled={busy} onClick={() => void request(occurrenceUrl ?? '/events/' + entry.id,
+            'DELETE', { version: entry.version, ...(series ? { scope: 'single' } : {}) }, selected)}>
+            {series ? 'Только это событие' : 'Да, удалить'}
+          </button>
+          {series && <button className="danger" type="button" disabled={busy} onClick={() =>
+            void request('/series/' + series.id, 'DELETE', { version: entry.version }, selected)}>Всю серию</button>}
+          <button className="secondary" type="button" disabled={busy} autoFocus onClick={() => setConfirm(false)}>Отмена</button>
+        </div>
+      </div> : <div className="form-actions">
+        {entry && <button className="text-button delete" type="button" disabled={busy} onClick={() => setConfirm(true)}>Удалить</button>}
         <button className="primary" disabled={busy}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
-      </div>
+      </div>}
     </form>
   </Dialog>;
 }

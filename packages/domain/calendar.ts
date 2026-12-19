@@ -14,11 +14,17 @@ export const eventInput = z.object({
   endDate: day.optional(),
   startTime: time.optional(),
   endTime: time.optional(),
+  unavailability: z.object({ from: day, through: day }).strict().nullish(),
   color: z.enum(colors),
   notes: z.string().trim().max(2000).optional(),
 }).strict().superRefine((entry, context) => {
   const end = entry.endDate ?? entry.date;
   if (end < entry.date) context.addIssue({ code: 'custom', message: 'Дата окончания раньше начала.' });
+  const unavailable = entry.unavailability;
+  if (unavailable && (entry.kind === 'timed' || unavailable.from < entry.date || unavailable.through < unavailable.from ||
+      unavailable.through > (entry.kind === 'note' ? entry.date : end))) {
+    context.addIssue({ code: 'custom', message: 'Недоступность должна быть в пределах дат пометки или периода.' });
+  }
   if (entry.kind === 'timed') {
     if (!entry.startTime || !entry.endTime) {
       context.addIssue({ code: 'custom', message: 'Укажи время начала и окончания.' });
