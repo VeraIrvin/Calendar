@@ -23,7 +23,8 @@ test('owner can create, edit and delete events with protected and versioned writ
   const password = 'test-fixture-passphrase';
   await pool.query('DELETE FROM planner_owner WHERE id = 1');
   await pool.query('INSERT INTO planner_owner VALUES (1,$1,$2)', ['tester', await hash(password)]);
-  const app = await buildApp({ origin });
+  const alias = 'http://localhost:5173';
+  const app = await buildApp({ origin, originAliases: [alias] });
   const id = randomUUID();
   const period = randomUUID();
   t.after(async () => {
@@ -34,8 +35,10 @@ test('owner can create, edit and delete events with protected and versioned writ
   assert.equal((await app.inject({ url: calendar })).statusCode, 401);
   assert.equal((await app.inject({ method: 'POST', url: api + '/auth/login',
     headers: { origin: 'https://other.invalid' }, payload: { username: 'tester', password } })).statusCode, 403);
+  assert.equal((await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin: 'http://localhost:5174' }, payload: { username: 'tester', password } })).statusCode, 403);
   const login = await app.inject({ method: 'POST', url: api + '/auth/login',
-    headers: { origin }, payload: { username: 'tester', password } });
+    headers: { origin: alias }, payload: { username: 'tester', password } });
   assert.equal(login.statusCode, 200);
   assert.match(String(login.headers['set-cookie']), /HttpOnly/);
   const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
@@ -115,4 +118,47 @@ test('weekly series keep their marker, exceptions and historical hours across ru
   assert.equal((await entries('2027-04')).length, 0);
   assert.ok((await entries('2027-03')).some((row: { date: string }) => row.date === '2027-03-01'));
   await app.inject({ method: 'POST', url: api + '/auth/logout', headers });
+});
+
+test('series use the configured number of weeks across months and interval changes', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const app = await buildApp({ origin });
+  const id = randomUUID();
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_series WHERE id=$1', [id]);
+    await app.close();
+  });
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  assert.equal(login.statusCode, 200);
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const event = { title: 'Встреча', kind: 'timed', date: '2027-03-04', startTime: '12:00', endTime: '13:00', color: 'blue' };
+  const series = { id, event, weekdays: [1, 4], marker: { color: 'blue', emoji: null } };
+  for (const weekInterval of [0, -1, 1.5]) {
+    assert.equal((await app.inject({ method: 'POST', url: api + '/series', headers,
+      payload: { ...series, weekInterval } })).statusCode, 400);
+  }
+  assert.equal((await app.inject({ method: 'POST', url: api + '/series', headers,
+    payload: { ...series, weekInterval: 2 } })).statusCode, 201);
+
+  async function occurrences(month: string) {
+    const response = await app.inject({ url: api + '/months/' + month, headers });
+    assert.equal(response.statusCode, 200);
+    return response.json().entries
+      .filter((entry: { date: string; series?: { id: string } }) => entry.series?.id === id && entry.date.startsWith(month))
+      .map((entry: { date: string; series: { weekInterval: number } }) => [entry.date, entry.series.weekInterval]);
+  }
+  assert.deepEqual(await occurrences('2027-03'), [
+    ['2027-03-04', 2], ['2027-03-15', 2], ['2027-03-18', 2], ['2027-03-29', 2],
+  ]);
+  const base = api + '/series/' + id + '/occurrences/';
+  assert.equal((await app.inject({ method: 'DELETE', url: base + '2027-03-11', headers,
+    payload: { version: 1, scope: 'single' } })).statusCode, 409);
+
+  assert.equal((await app.inject({ method: 'PUT', url: base + '2027-03-18', headers,
+    payload: { version: 1, scope: 'following', event: { ...event, date: '2027-03-18' }, weekdays: [1, 4], weekInterval: 3 },
+  })).statusCode, 204);
+  assert.deepEqual(await occurrences('2027-03'), [['2027-03-04', 2], ['2027-03-15', 2], ['2027-03-18', 3]]);
+  assert.deepEqual(await occurrences('2027-04'), [['2027-04-05', 3], ['2027-04-08', 3], ['2027-04-26', 3], ['2027-04-29', 3]]);
 });

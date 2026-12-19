@@ -1,40 +1,45 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { CalendarDays, Clock3, Repeat2, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
-import { colors, durationMinutes, emojiInput, endAfter, eventInput, markerInput, seriesInput, timedInput } from '../../packages/domain/calendar.js';
+import { colors, durationMinutes, endAfter, eventInput, markerInput, maxWeekInterval, seriesInput, timedInput, weekIntervalInput } from '../../packages/domain/calendar.js';
 import type { Color, Entry } from '../../packages/domain/calendar.js';
 import { api, ApiError, description } from './api.js';
 import { Dialog } from './dialog.js';
+import { EmojiPicker } from './emoji-picker.js';
 
 export const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 const colorNames: Record<Color, string> = { violet: 'Лавандовый', rose: 'Розовый', green: 'Зелёный', blue: 'Голубой', amber: 'Янтарный' };
-const examples = [['🏋️', 'Тренировка'], ['🌿', 'Веточка'], ['🧘', 'Практика'], ['📚', 'Книги'], ['🏃', 'Бег']] as const;
 const lengths = [[30, '30 мин'], [60, '1 час'], [90, '1,5 часа'], [120, '2 часа'], [180, '3 часа']] as const;
 const shortDate = (date: string) => Temporal.PlainDate.from(date).toLocaleString('ru-RU', { day: 'numeric', month: 'long' });
 type Display = { color: Color; emoji: string };
-type Panel = 'dates' | 'time' | 'repeat' | 'marker';
+type Panel = 'dates' | 'time' | 'repeat' | 'marker' | 'emoji';
 
 export function EventMarker({ color, emoji }: { color: Color; emoji?: string | null }) {
   return <span className={`event-marker ${color}`} aria-hidden="true">{emoji
     ? <span className="event-emoji">{emoji}</span> : <span className="event-square" />}</span>;
 }
 
-function MarkerFields({ value, change, series }: { value: Display; change: (value: Display) => void; series: boolean }) {
+function MarkerFields({ value, change, series, openEmoji = false }: {
+  value: Display; change: (value: Display) => void; series: boolean; openEmoji?: boolean;
+}) {
+  const [picking, setPicking] = useState(openEmoji);
+  const pickerButton = useRef<HTMLButtonElement>(null);
   return <>
     <div className="form-options" role="group" aria-label="Цвет">
       {colors.map(color => <button key={color} type="button" className="option marker-option"
         aria-label={colorNames[color]} aria-pressed={value.color === color && !value.emoji}
-        onClick={() => change({ color, emoji: '' })}><EventMarker color={color} /></button>)}
+        onClick={() => { change({ color, emoji: '' }); setPicking(false); }}><EventMarker color={color} /></button>)}
+      {series && <button className="option" type="button" ref={pickerButton} aria-expanded={picking}
+        onClick={() => setPicking(!picking)}>
+        {value.emoji && <EventMarker color={value.color} emoji={value.emoji} />} Выбрать эмодзи
+      </button>}
     </div>
-    {series && <>
-      <div className="form-options" role="group" aria-label="Примеры эмодзи">
-        {examples.map(([emoji, label]) => <button type="button" key={emoji} className="option marker-option"
-          aria-label={label} aria-pressed={value.emoji === emoji}
-          onClick={() => change({ ...value, emoji })}><EventMarker color={value.color} emoji={emoji} /></button>)}
-      </div>
-      <label>Свой эмодзи<input value={value.emoji} onChange={event => change({ ...value, emoji: event.target.value })} maxLength={32} placeholder="Эмодзи" /></label>
-    </>}
+    {series && picking && <EmojiPicker value={value.emoji} onChoose={emoji => {
+      change({ ...value, emoji });
+      setPicking(false);
+      pickerButton.current?.focus();
+    }} />}
   </>;
 }
 
@@ -88,6 +93,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
   const [customDuration, setCustomDuration] = useState(false);
   const [repeat, setRepeat] = useState(!!entry?.series);
   const [week, setWeek] = useState(() => entry?.series?.weekdays ?? [Temporal.PlainDate.from(selected).dayOfWeek]);
+  const [weekInterval, setWeekInterval] = useState<number | ''>(entry?.series?.weekInterval ?? 1);
   const [display, setDisplay] = useState<Display>({ color: entry?.color ?? 'violet', emoji: '' });
   const [scope, setScope] = useState<'single' | 'following'>('single');
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -101,6 +107,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
   const scheduleDateLocked = !!series && scope === 'following';
   const dateLabel = date ? shortDate(date) + (period && last && last !== date ? ' — ' + shortDate(last) : '') : 'Выбрать дату';
   const timeLabel = shownEnd ? `${beginning}–${shownEnd.endTime}${shownEnd.endDate !== date ? ' (+1 день)' : ''} МСК` : '+ Время';
+  const repeatLabel = !repeat ? 'Повторить' : weekInterval === 1 ? 'Еженедельно' : weekInterval ? `Интервал ${weekInterval} нед.` : 'Повтор';
   const occurrenceUrl = series && `/series/${series.id}/occurrences/${series.originalDate}`;
 
   function toggle(value: Panel) { setPanel(panel === value ? null : value); }
@@ -139,6 +146,11 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
       setError('Выбери дни недели и длительность до суток.');
       return;
     }
+    if (repeat && (!series || scope === 'following') && !weekIntervalInput.safeParse(weekInterval).success) {
+      setError('Укажи целое число недель от 1.');
+      setPanel('repeat');
+      return;
+    }
     const candidate = eventInput.safeParse({
       title: shorthand?.[1] ?? title,
       kind: period ? 'period' : beginning ? 'timed' : 'note',
@@ -152,11 +164,11 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
     if (entry && occurrenceUrl) {
       if (!timedInput.safeParse(candidate.data).success) { setError('Укажи время и длительность до суток.'); return; }
       await request(occurrenceUrl, 'PUT', {
-        scope, version: entry.version, event: candidate.data, ...(scope === 'following' ? { weekdays: week } : {}),
+        scope, version: entry.version, event: candidate.data, ...(scope === 'following' ? { weekdays: week, weekInterval } : {}),
       }, date);
     } else if (repeat) {
       const recurring = seriesInput.safeParse({
-        event: candidate.data, weekdays: week, marker: { color: display.color, emoji: display.emoji.trim() || null },
+        event: candidate.data, weekdays: week, weekInterval, marker: { color: display.color, emoji: display.emoji || null },
       });
       if (!recurring.success) { setError('Проверь время серии, дни недели и значок.'); return; }
       await request('/series', 'POST', { id, ...recurring.data }, date);
@@ -176,7 +188,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
         <input aria-label="Название" name="title" autoFocus placeholder="Например, встреча 12:00" required maxLength={120}
           value={title} onChange={event => setTitle(event.target.value)} />
         {!series && <button className="option marker-option" type="button" aria-label="Цвет или значок"
-          aria-expanded={panel === 'marker'} onClick={() => toggle('marker')}><EventMarker {...display} /></button>}
+          aria-expanded={panel === 'marker' || panel === 'emoji'} onClick={() => toggle(panel === 'emoji' ? 'emoji' : 'marker')}><EventMarker color={display.color} emoji={repeat ? display.emoji : ''} /></button>}
       </div>
       {series && <div className="segments" role="group" aria-label="Область изменения">
         <button type="button" aria-pressed={scope === 'single'} onClick={() => changeScope('single')}>Только это событие</button>
@@ -189,9 +201,11 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
         }}>{period ? 'Один день' : '+ До даты'}</button>}
         {!period && <button className="option" type="button" aria-expanded={panel === 'time'} onClick={() => toggle('time')}><Clock3 size={15} />{timeLabel}</button>}
         {!period && (!entry || scope === 'following') && <button className="option" type="button" aria-expanded={panel === 'repeat'}
-          onClick={() => toggle('repeat')}><Repeat2 size={15} />{repeat ? 'Еженедельно' : 'Повторить'}</button>}
+          onClick={() => toggle('repeat')}><Repeat2 size={15} />{repeatLabel}</button>}
       </div>
-      {panel === 'marker' && <div className="editor-panel"><MarkerFields value={display} change={setDisplay} series={repeat} /></div>}
+      {(panel === 'marker' || panel === 'emoji') && <div className="editor-panel">
+        <MarkerFields key={panel} value={display} change={setDisplay} series={repeat} openEmoji={panel === 'emoji'} />
+      </div>}
       {panel === 'dates' && <div className="editor-panel form-grid">
         <label>{scheduleDateLocked ? 'С какой даты применить' : 'Дата'}<input type="date" value={date} required readOnly={scheduleDateLocked}
           onChange={event => { if (event.target.value) changeDate(event.target.value); }} /></label>
@@ -224,15 +238,20 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
           <button className="text-button" type="button" onClick={() => setPanel(null)}>Готово</button>
         </div>
       </div>}
-      {panel === 'repeat' && !period && <div className="editor-panel">
-        {!series && <label className="check-label"><input type="checkbox" checked={repeat} onChange={event => setRepeat(event.target.checked)} /> Повторять еженедельно</label>}
-        {repeat && <div className="form-options" role="group" aria-label="Дни недели">
-          {weekdays.map((name, index) => <button key={name} className="option" type="button" aria-pressed={week.includes(index + 1)}
-            onClick={() => setWeek(previous => previous.includes(index + 1) ? previous.filter(day => day !== index + 1) : [...previous, index + 1])}>{name}</button>)}
-        </div>}
-        {repeat && !series && <button className="text-button" type="button" onClick={() => setPanel('marker')}>Выбрать эмодзи серии</button>}
+      {panel === 'repeat' && !period && (!series || scope === 'following') && <div className="editor-panel">
+        {!series && <label className="check-label"><input type="checkbox" checked={repeat} onChange={event => setRepeat(event.target.checked)} /> Повторять</label>}
+        {repeat && <>
+          <label className="week-interval">Интервал, недель
+            <input type="number" inputMode="numeric" min={1} max={maxWeekInterval} step={1} required value={weekInterval}
+              onChange={event => setWeekInterval(event.target.value ? event.target.valueAsNumber : '')} />
+          </label>
+          <div className="form-options" role="group" aria-label="Дни недели">
+            {weekdays.map((name, index) => <button key={name} className="option" type="button" aria-pressed={week.includes(index + 1)}
+              onClick={() => setWeek(previous => previous.includes(index + 1) ? previous.filter(day => day !== index + 1) : [...previous, index + 1])}>{name}</button>)}
+          </div>
+        </>}
+        {repeat && !series && <button className="text-button" type="button" onClick={() => setPanel('emoji')}>Выбрать эмодзи серии</button>}
       </div>}
-      {display.emoji && !emojiInput.safeParse(display.emoji).success && <p className="error">Для серии нужен один эмодзи.</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="form-actions">
         {entry && (confirm

@@ -3,6 +3,7 @@ import { migrate, pool } from './db.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const origin = process.env.PLANNER_ORIGIN ?? 'http://127.0.0.1:5173';
+const originAliases = (process.env.PLANNER_ORIGIN_ALIASES ?? '').split(',').map(value => value.trim()).filter(Boolean);
 for (let attempt = 0; ; attempt++) {
   try {
     await migrate();
@@ -25,7 +26,7 @@ if (initialSeed) {
     ON CONFLICT (id) DO NOTHING
   `, [username, initialHash]);
 }
-const app = await buildApp({ origin, web: process.env.NODE_ENV === 'production', log: true });
+const app = await buildApp({ origin, originAliases, web: process.env.NODE_ENV === 'production', log: true });
 await app.listen({ host: process.env.PLANNER_HOST ?? '127.0.0.1', port: Number(process.env.PLANNER_PORT ?? 3000) });
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {

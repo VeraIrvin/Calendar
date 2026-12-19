@@ -31,6 +31,8 @@ export const eventInput = z.object({
 export type EventInput = z.infer<typeof eventInput>;
 export const weekdaysInput = z.array(z.number().int().min(1).max(7)).min(1).max(7)
   .refine(items => new Set(items).size === items.length);
+export const maxWeekInterval = 2_147_483_647;
+export const weekIntervalInput = z.number().int().min(1).max(maxWeekInterval);
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 export const emojiInput = z.string().trim().min(1).max(32)
   .refine(value => [...graphemes.segment(value)].length === 1 &&
@@ -40,12 +42,12 @@ export const timedInput = eventInput.refine(event => event.kind === 'timed' &&
   durationMinutes(event) > 0 && durationMinutes(event) <= 1440,
   'Событие в серии должно длиться не более суток.');
 export const seriesInput = z.object({
-  event: timedInput, weekdays: weekdaysInput, marker: markerInput,
+  event: timedInput, weekdays: weekdaysInput, weekInterval: weekIntervalInput.default(1), marker: markerInput,
 }).strict();
 export type SeriesInput = z.infer<typeof seriesInput>;
 export type Entry = Omit<EventInput, 'endDate'> & {
   id: string; version: number; endDate: string;
-  series?: { id: string; originalDate: string; weekdays: number[]; emoji: string | null };
+  series?: { id: string; originalDate: string; weekdays: number[]; weekInterval: number; emoji: string | null };
 };
 export const today = () => Temporal.Now.plainDateISO(zone);
 

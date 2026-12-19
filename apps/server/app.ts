@@ -45,8 +45,11 @@ const invalid = (reply: FastifyReply, message = 'Проверь данные и 
 const conflict = (reply: FastifyReply) =>
   reply.code(409).send({ message: 'Запись уже изменилась. Открой её заново.' });
 
-export async function buildApp({ origin, web = false, log = false }: { origin: string; web?: boolean; log?: boolean }) {
+export async function buildApp({ origin, originAliases = [], web = false, log = false }: {
+  origin: string; originAliases?: string[]; web?: boolean; log?: boolean;
+}) {
   const app = Fastify({ logger: log, bodyLimit: 16_384 });
+  const allowedOrigins = new Set([origin, ...originAliases]);
   const sessionCookie = { path: '/calendar/', httpOnly: true, secure: origin.startsWith('https:'), sameSite: 'lax' as const };
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
@@ -75,7 +78,8 @@ export async function buildApp({ origin, web = false, log = false }: { origin: s
   await app.register(async api => {
     api.addHook('onRequest', async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
-      if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) && request.headers.origin !== origin) {
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) &&
+          (!request.headers.origin || !allowedOrigins.has(request.headers.origin))) {
         return reply.code(403).send({ message: 'Запрос с неизвестного адреса.' });
       }
     });

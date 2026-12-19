@@ -92,6 +92,9 @@ const migrations = [`
   );
   CREATE INDEX planner_exception_dates_idx ON planner_series_exception USING gist(daterange(starts_on, ends_on, '[]'))
     WHERE starts_on IS NOT NULL;
+`, `
+  ALTER TABLE planner_series_rule
+    ADD COLUMN week_interval integer NOT NULL DEFAULT 1 CHECK (week_interval >= 1);
 `];
 
 export async function migrate() {

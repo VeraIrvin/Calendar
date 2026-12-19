@@ -1,9 +1,9 @@
 import { StrictMode, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, LogOut, Plus, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, LogOut, Plus, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
-import { monthGrid, today, visibleEnd } from '../../packages/domain/calendar.js';
+import { monthGrid, today, visibleEnd, zone } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
 import { api, ApiError, description } from './api.js';
 import { Dialog } from './dialog.js';
@@ -16,7 +16,36 @@ const shortDate = (date: Temporal.PlainDate) => date.toLocaleString('ru-RU', { d
 const clock = (event: Entry) => event.kind === 'timed' ? `${event.startTime}–${event.endTime}` : event.kind === 'period' ? 'Период' : 'Без времени';
 
 function Brand() {
-  return <div className="brand"><span className="brand-icon"><CalendarDays size={21} /></span><span>Planner</span></div>;
+  return <div className="brand"><span className="brand-icon" aria-hidden="true"><span className="air-symbol" /></span><span>Planner</span></div>;
+}
+
+function MoscowClock({ setCurrent }: { setCurrent: (date: Temporal.PlainDate) => void }) {
+  const [now, setNow] = useState(() => Temporal.Now.zonedDateTimeISO(zone));
+  const lastDate = useRef(now.toPlainDate());
+  useEffect(() => {
+    let timer: number;
+    function tick() {
+      window.clearTimeout(timer);
+      const current = Temporal.Now.zonedDateTimeISO(zone);
+      const date = current.toPlainDate();
+      if (!date.equals(lastDate.current)) {
+        lastDate.current = date;
+        setCurrent(date);
+      }
+      setNow(current);
+      timer = window.setTimeout(tick, 1000 - Date.now() % 1000);
+    }
+    tick();
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [setCurrent]);
+  return <time className="moscow-clock" dateTime={now.toString({ timeZoneName: 'never', smallestUnit: 'second' })}>
+    <span>{cap(now.toPlainDate().toLocaleString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' }))}</span>
+    <span>{now.toPlainTime().toString({ smallestUnit: 'second' })} МСК</span>
+  </time>;
 }
 
 function Login({ signedIn }: { signedIn: (user: string) => void }) {
@@ -49,7 +78,7 @@ function Login({ signedIn }: { signedIn: (user: string) => void }) {
   </main>;
 }
 
-function Calendar({ username, signedOut }: { username: string; signedOut: () => void }) {
+function Calendar({ signedOut }: { signedOut: () => void }) {
   const [current, setCurrent] = useState(today);
   const [selected, setSelected] = useState(() => today().toString());
   const [month, setMonth] = useState(() => today().toString().slice(0, 7));
@@ -87,7 +116,6 @@ function Calendar({ username, signedOut }: { username: string; signedOut: () => 
     void read();
     const refresh = () => {
       if (document.visibilityState === 'visible') {
-        setCurrent(today());
         void read();
       }
     };
@@ -131,7 +159,6 @@ function Calendar({ username, signedOut }: { username: string; signedOut: () => 
       <Brand />
       <div className="profile">
         <button className="primary new-event" onClick={() => setEditor({})}><Plus size={17} /> Новое событие</button>
-        <span className="profile-name">{username}</span>
         <button className="icon logout" aria-label="Выйти" title="Выйти" onClick={async () => {
           try { await api('/auth/logout', 'POST'); signedOut(); }
           catch (failure) { setError(description(failure)); }
@@ -185,7 +212,7 @@ function Calendar({ username, signedOut }: { username: string; signedOut: () => 
           <div className="day-header">
             <h2>{cap(active.toLocaleString('ru-RU', { weekday: 'long', month: 'long', day: 'numeric' }))}</h2>
             <div className="day-actions">
-              <span className="day-meta">МСК</span>
+              <MoscowClock setCurrent={setCurrent} />
               <button className="icon mobile-close" aria-label="Закрыть день" onClick={() => {
                 setMobileDay(false); selectedCell.current?.focus();
               }}><X size={19} /></button>
@@ -253,7 +280,7 @@ function App() {
     <button className="primary" onClick={() => window.location.reload()}>Повторить</button></div></main>;
   if (user === undefined) return <main className="login"><p role="status">Открываем календарь…</p></main>;
   if (user === null) return <Login signedIn={setUser} />;
-  return <Calendar username={user} signedOut={signOut} />;
+  return <Calendar signedOut={signOut} />;
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

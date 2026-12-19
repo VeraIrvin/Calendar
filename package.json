@@ -26,6 +26,7 @@
     "@fastify/static": "^11.0.0",
     "@js-temporal/polyfill": "^0.5.1",
     "@node-rs/argon2": "^2.2.2",
+    "emojibase-data": "18.0.0",
     "fastify": "^5.12.10",
     "lucide-react": "^1.94.0",
     "pg": "^8.23.1",

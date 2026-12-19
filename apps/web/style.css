@@ -11,22 +11,21 @@
 }
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; }
-button, input, select { font: inherit; }
+button, input, select { font: inherit; border-radius: 0; }
 button { cursor: pointer; color: inherit; }
 button:disabled { cursor: wait; opacity: .65; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 h1, h2, p { margin: 0; }
 .brand { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 720; letter-spacing: -.05em; }
-.brand-icon { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 5px; background: var(--ink); color: white; }
-.brand-icon svg { width: 16px; height: 16px; }
+.brand-icon { display: grid; place-items: center; width: 26px; height: 26px; background: white; color: var(--ink); }
+.brand-icon .air-symbol { width: 16px; height: 15px; margin: 0; color: inherit; }
 .site-bar { min-height: 58px; padding: 8px max(16px, calc((100% - 1300px)/2)); border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .profile { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.profile-name { overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--muted); }
 .workspace { width: min(100%, 1348px); padding: 29px 24px 40px; margin-inline: auto; }
 .page-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
 h1 { font-size: clamp(24px, 4vw, 39px); letter-spacing: -.055em; line-height: 1.08; font-weight: 710; }
 .primary, .secondary, .icon, .month-title, .text-button, .danger, .option {
-  display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 0; border-radius: 6px; white-space: nowrap; font-weight: 620;
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 0; white-space: nowrap; font-weight: 620;
 }
 .primary { background: var(--ink); color: white; min-height: 40px; padding: 0 13px; }
 .primary:hover { background: #3a3a3a; }
@@ -40,7 +39,7 @@ h1 { font-size: clamp(24px, 4vw, 39px); letter-spacing: -.055em; line-height: 1.
 .today { font-size: 14px; }
 .nav { border: 1px solid var(--line); }
 .workspace-grid { display: grid; gap: 18px; }
-.calendar-card { overflow: hidden; border: 1px solid var(--line); border-radius: 8px; }
+.calendar-card { overflow: hidden; border: 1px solid var(--line); }
 .weekday-row, .month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .weekday-row { background: var(--soft); }
 .weekday-row span { padding: 8px 8px; color: var(--muted); font-size: 13px; font-weight: 630; }
@@ -51,14 +50,14 @@ h1 { font-size: clamp(24px, 4vw, 39px); letter-spacing: -.055em; line-height: 1.
 .day:hover { background: #fafafa; }
 .day.selected { box-shadow: inset 0 0 0 1px var(--ink); }
 .day.outside { color: #737373; background: #fafafa; }
-.day-number { display: grid; place-items: center; width: 25px; height: 24px; border-radius: 4px; font-size: 14px; font-weight: 620; font-variant-numeric: tabular-nums; }
+.day-number { display: grid; place-items: center; width: 25px; height: 24px; font-size: 14px; font-weight: 620; font-variant-numeric: tabular-nums; }
 .day-number.current, .day.selected .day-number { color: white; background: var(--ink); }
 .cell-entries { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .event-chip { display: flex; align-items: center; min-width: 0; gap: 3px; font-size: 12px; line-height: 1.2; }
 .chip-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip-time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .event-marker { width: 19px; height: 17px; display: inline-grid; place-items: center; flex: none; line-height: 1; }
-.event-square { width: 9px; height: 9px; border-radius: 2px; background: var(--event-color); }
+.event-square { width: 9px; height: 9px; background: var(--event-color); }
 .event-emoji { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-size: 14px; }
 .violet { --event-color: #9daaf1; }
 .rose { --event-color: #e78d80; }
@@ -69,8 +68,9 @@ h1 { font-size: clamp(24px, 4vw, 39px); letter-spacing: -.055em; line-height: 1.
 .day-card { background: white; }
 .day-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; gap: 9px; }
 .day-header h2 { font-size: 19px; letter-spacing: -.03em; }
-.day-actions { display: flex; align-items: center; gap: 7px; }
-.day-meta { color: var(--muted); font-size: 12px; }
+.day-actions { display: flex; align-items: center; gap: 7px; margin-left: auto; }
+.moscow-clock { display: flex; justify-content: flex-end; flex-wrap: wrap; column-gap: 9px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.moscow-clock span:last-child { color: var(--ink); }
 .mobile-close { display: none; }
 .empty, .day-status { border-top: 1px solid var(--line); padding-block: 13px; color: var(--muted); font-size: 14px; }
 .agenda { list-style: none; margin: 0; padding: 0; }
@@ -82,7 +82,7 @@ h1 { font-size: clamp(24px, 4vw, 39px); letter-spacing: -.055em; line-height: 1.
 .calendar-error { padding: 12px; }
 .text-button { padding: 7px 8px; }
 .marker-action { color: var(--muted); font-size: 13px; }
-dialog { width: min(94vw, 490px); max-height: 91svh; border: 1px solid var(--line); padding: 0; border-radius: 12px; color: inherit; box-shadow: 0 16px 54px #0002; overflow: auto; }
+dialog { width: min(94vw, 490px); max-height: 91svh; border: 1px solid var(--line); padding: 0; color: inherit; box-shadow: 0 16px 54px #0002; overflow: auto; }
 dialog::backdrop { background: #19191955; }
 .dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 17px 19px 11px; }
 .dialog-heading h2 { font-size: 22px; letter-spacing: -.04em; }
@@ -90,36 +90,44 @@ dialog::backdrop { background: #19191955; }
 .editor { padding: 1px 19px 19px; }
 .event-title-row { display: flex; gap: 6px; }
 .editor label, .login label { display: grid; gap: 6px; font-size: 14px; font-weight: 620; min-width: 0; }
-input, select { width: 100%; min-height: 42px; border: 1px solid #dcdcd9; border-radius: 7px; background: white; color: inherit; padding: 8px 10px; font-size: 16px; }
+input, select { width: 100%; min-height: 42px; border: 1px solid #dcdcd9; background: white; color: inherit; padding: 8px 10px; font-size: 16px; }
 input[type=date], input[type=time] { min-width: 0; }
-.segments { display: flex; flex-wrap: wrap; gap: 3px; border-radius: 8px; padding: 3px; background: var(--soft); }
-.segments button { padding: 8px; background: transparent; border: 0; border-radius: 5px; font-weight: 620; font-size: 13px; }
+.segments { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; background: var(--soft); }
+.segments button { padding: 8px; background: transparent; border: 0; font-weight: 620; font-size: 13px; }
 .segments button[aria-pressed=true] { background: white; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .form-options { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 .option { background: var(--soft); min-height: 35px; padding: 5px 8px; font-size: 14px; }
 .option[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--ink); }
 .marker-option { min-width: 37px; }
-.editor-panel { display: grid; gap: 8px; background: var(--soft); padding: 9px; border-radius: 8px; }
+.editor-panel { display: grid; gap: 8px; background: var(--soft); padding: 9px; }
 .editor-panel .option { background: white; }
+.week-interval { width: fit-content; }
+.week-interval input { width: 7em; }
+.emoji-caption { color: var(--muted); font-size: 13px; margin-bottom: 4px; }
+.emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); gap: 4px; }
+.emoji-scroll { max-height: 210px; overflow-y: auto; padding: 3px; }
+.emoji-choice { min-width: 0; padding: 4px; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-size: 20px; }
+.emoji-choice:hover { box-shadow: inset 0 0 0 1px var(--line); }
 .editor-panel .check-label { display: flex; align-items: center; gap: 8px; min-height: 32px; }
-.check-label input { width: 17px; height: 17px; min-height: 0; accent-color: var(--ink); }
+.check-label input { appearance: none; display: grid; place-items: center; width: 17px; height: 17px; min-height: 0; padding: 0; border-color: var(--muted); }
+.check-label input:checked { background: var(--ink); color: white; border-color: var(--ink); }
+.check-label input:checked::before { content: ''; width: 5px; height: 9px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
 .form-actions { display: flex; justify-content: end; align-items: center; flex-wrap: wrap; gap: 7px; border-top: 1px solid var(--line); padding-top: 10px; }
 .delete, .danger { color: #992944; margin-right: auto; }
 .delete-caption { color: var(--muted); font-size: 12px; }
 .danger { background: #f7eaed; padding: 9px; }
 .editor-series-name { font-weight: 660; }
 .login { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
-.login-card { background: white; width: min(100%, 390px); padding: clamp(22px, 5vw, 34px); border: 1px solid var(--line); border-radius: 10px; }
+.login-card { background: white; width: min(100%, 390px); padding: clamp(22px, 5vw, 34px); border: 1px solid var(--line); }
 .login-card p:not(.error) { margin: 20px 0; }
 .login-card .primary { margin-top: 5px; }
 .air-symbol { display: block; position: relative; width: 45px; height: 41px; margin: 0 auto 25px; color: var(--ink); }
 .air-symbol::before { content: ''; position: absolute; inset: 0; background: currentColor; clip-path: polygon(50% 0,100% 100%,0 100%,50% 0,50% 10%,8% 95%,92% 95%,50% 10%); }
-.air-symbol::after { content: ''; position: absolute; top: 61%; height: 2px; left: 3px; right: 3px; background: currentColor; }
+.air-symbol::after { content: ''; position: absolute; top: 61%; height: max(1px, 5%); left: 7%; right: 7%; background: currentColor; }
 @media (max-width: 660px) {
   .workspace { padding: 19px 12px 24px; }
   .site-bar { min-height: 53px; padding: 7px 12px; }
-  .profile-name { display: none; }
   .profile { gap: 3px; }
   .primary.new-event { min-height: 36px; font-size: 13px; padding-inline: 8px; }
   .page-header { gap: 6px; margin-bottom: 11px; flex-wrap: wrap; }
@@ -136,8 +144,8 @@ input[type=date], input[type=time] { min-width: 0; }
   .event-chip .event-emoji { font-size: 12px; }
   .event-chip .event-square { width: 8px; height: 8px; }
   .overflow-count { padding: 0; }
-  .day-card:not(.day-open) { display: none; }
-  .mobile-close { display: inline-flex; }
+  .day-card:not(.day-open) > :not(.day-header), .day-card:not(.day-open) .day-header h2 { display: none; }
+  .day-open .mobile-close { display: inline-flex; }
   .day-card { scroll-margin-block: 10px; }
   .agenda-item { grid-template-columns: 17px 74px minmax(0,1fr); gap: 5px; }
 }
