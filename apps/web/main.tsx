@@ -36,10 +36,9 @@ function Login({ signedIn }: { signedIn: (user: string) => void }) {
       setError(description(failure));
     } finally { setBusy(false); }
   }
-  return <main className="login">
+  return <main className="login" aria-label="Вход">
     <section className="login-card">
       <span className="air-symbol" role="img" aria-label="Алхимический символ воздуха 🜁" />
-      <h1>Личный календарь</h1>
       <form onSubmit={submit}>
         <label>Логин<input name="username" autoComplete="username" autoCapitalize="none" required maxLength={48} /></label>
         <label>Пароль<input name="password" type="password" autoComplete="current-password" required maxLength={128} /></label>

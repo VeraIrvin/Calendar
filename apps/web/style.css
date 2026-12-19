@@ -111,10 +111,9 @@ input[type=date], input[type=time] { min-width: 0; }
 .editor-series-name { font-weight: 660; }
 .login { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
 .login-card { background: white; width: min(100%, 390px); padding: clamp(22px, 5vw, 34px); border: 1px solid var(--line); border-radius: 10px; }
-.login-card h1 { font-size: 31px; margin: 19px 0 22px; text-align: center; }
 .login-card p:not(.error) { margin: 20px 0; }
 .login-card .primary { margin-top: 5px; }
-.air-symbol { display: block; position: relative; width: 45px; height: 41px; margin-inline: auto; color: var(--ink); }
+.air-symbol { display: block; position: relative; width: 45px; height: 41px; margin: 0 auto 25px; color: var(--ink); }
 .air-symbol::before { content: ''; position: absolute; inset: 0; background: currentColor; clip-path: polygon(50% 0,100% 100%,0 100%,50% 0,50% 10%,8% 95%,92% 95%,50% 10%); }
 .air-symbol::after { content: ''; position: absolute; top: 61%; height: 2px; left: 3px; right: 3px; background: currentColor; }
 @media (max-width: 660px) {
