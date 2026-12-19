@@ -1,0 +1,31 @@
+services:
+  app:
+    image: ${PLANNER_APP_IMAGE:?The release must provide the tested app image ID}
+    env_file: /srv/planner/.config/planner/app.env
+    environment:
+      PLANNER_ORIGIN: https://verairvin.com
+      PLANNER_HOST: 0.0.0.0
+      PLANNER_DB_HOST: db
+      PLANNER_DB_PORT: "5432"
+    ports:
+      - "172.18.0.1:18080:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  db:
+    image: docker.io/library/postgres@sha256:07315615d76e42127d2030b527f049d8a0af49e64f2b6fe6fcde26f9ce4bf786
+    env_file: /srv/planner/.config/planner/db.env
+    volumes:
+      - planner-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+volumes:
+  planner-data:

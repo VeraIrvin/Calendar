@@ -1,0 +1,46 @@
+{
+  "name": "planner",
+  "version": "0.1.0",
+  "scripts": {
+    "dev:api": "node --env-file-if-exists=.env --import tsx apps/server/index.ts",
+    "dev:web": "vite",
+    "build": "tsc -p tsconfig.server.json && vite build",
+    "check": "tsc --noEmit",
+    "start": "node dist/server/apps/server/index.js",
+    "owner": "node --env-file-if-exists=.env --import tsx apps/server/owner.ts",
+    "test": "node --import tsx --test apps/server/app.test.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VeraIrvin/Calendar.git"
+  },
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/VeraIrvin/Calendar/issues"
+  },
+  "homepage": "https://github.com/VeraIrvin/Calendar#readme",
+  "private": true,
+  "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/rate-limit": "^11.3.0",
+    "@fastify/static": "^11.0.0",
+    "@js-temporal/polyfill": "^0.5.1",
+    "@node-rs/argon2": "^2.2.2",
+    "fastify": "^5.12.10",
+    "lucide-react": "^1.94.0",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  }
+}

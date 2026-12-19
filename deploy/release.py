@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -15,6 +16,7 @@ from pathlib import Path
 ROOT = Path.home() / ".local/share/planner-release"
 REMOTE = "https://github.com/VeraIrvin/Calendar.git"
 API = "https://api.github.com/repos/VeraIrvin/Calendar/actions/workflows/ci.yml/runs"
+ASSETS = "https://github.com/VeraIrvin/Calendar/releases/download"
 BRANCH = "refs/heads/main"
 MANIFEST = "compose.prod.yaml"
 READINESS = "http://172.18.0.1:18080/health/ready"
@@ -72,6 +74,9 @@ def stage(sha):
 
 def compose(release, *args, capture=False):
     env = {**os.environ, "DOCKER_HOST": f"unix:///run/user/{os.getuid()}/podman/podman.sock"}
+    image = ROOT / "images" / release.name
+    if image.is_file():
+        env["PLANNER_APP_IMAGE"] = image.read_text().strip()
     return command(
         "docker", "compose", "--project-name", "planner-production",
         "--env-file", "/dev/null", "-f", str(release / MANIFEST), *args,
@@ -79,24 +84,63 @@ def compose(release, *args, capture=False):
     )
 
 
+def import_app(release):
+    base = f"{ASSETS}/planner-{release.name}"
+    download = ("curl", "--fail", "--silent", "--show-error", "--location", "--retry", "2")
+    image = command(*download, "--max-time", "30", "--max-filesize", "1024",
+                    f"{base}/planner-image-id.txt", capture=True).strip()
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", image):
+        raise ValueError("The release asset did not specify a valid image ID.")
+    if subprocess.run(("podman", "image", "exists", image)).returncode != 0:
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+            archive = Path(folder) / "planner.tar.gz"
+            command(*download, "--max-time", "360", "--max-filesize", "536870912",
+                    "--output", str(archive), f"{base}/planner-image.tar.gz")
+            command("podman", "load", "--input", str(archive))
+            command("podman", "image", "inspect", "--format", "{{.Id}}", image)
+    images = ROOT / "images"
+    images.mkdir(exist_ok=True)
+    (images / release.name).write_text(image + "\n")
+    return image
+
+
 def prepare(release):
+    manifest = release / MANIFEST
+    app_image = None
+    if "${PLANNER_APP_IMAGE:" in manifest.read_text():
+        config_dir = Path.home() / ".config/planner"
+        if not all((config_dir / name).is_file() for name in ("app.env", "db.env")):
+            raise RuntimeError("Production owner and database configuration are pending.")
+        app_image = import_app(release)
     config = json.loads(compose(release, "config", "--no-env-resolution", "--format", "json", capture=True))
-    for service in config["services"].values():
-        if "build" in service or not re.fullmatch(r"[^@\s]+@sha256:[a-f0-9]{64}", service.get("image", "")):
+    external = []
+    for name, service in config["services"].items():
+        image = service.get("image", "")
+        if "build" in service:
+            raise ValueError("Production Compose services must use prebuilt images.")
+        if name == "app" and app_image is not None and image == app_image:
+            continue
+        if not re.fullmatch(r"[^@\s]+@sha256:[a-f0-9]{64}", image):
             raise ValueError("Production Compose services must use prebuilt images pinned by digest.")
-    compose(release, "pull", "--policy", "missing")
+        external.append(name)
+    if external:
+        compose(release, "pull", "--policy", "missing", *external)
+
+
+def ready():
+    result = subprocess.run(
+        ("curl", "--noproxy", "*", "--silent", "--max-time", "3",
+         "--output", "/dev/null", "--write-out", "%{http_code}", READINESS),
+        text=True, stdout=subprocess.PIPE,
+    )
+    return result.returncode == 0 and result.stdout == "200"
 
 
 def start(release):
     compose(release, "up", "-d", "--no-build", "--pull", "never", "--wait",
             "--wait-timeout", "90", "--remove-orphans")
     for _ in range(15):
-        result = subprocess.run(
-            ("curl", "--noproxy", "*", "--silent", "--max-time", "3",
-             "--output", "/dev/null", "--write-out", "%{http_code}", READINESS),
-            text=True, stdout=subprocess.PIPE,
-        )
-        if result.returncode == 0 and result.stdout == "200":
+        if ready():
             return
         time.sleep(2)
     raise RuntimeError("Planner readiness endpoint did not return HTTP 200.")
@@ -129,7 +173,11 @@ def release_main():
             rollback(state)
             return
         sha = main_head()
-        if sha == state.get("handled") or not ci_passed(sha):
+        if sha == state.get("handled"):
+            if state.get("active") and not ready():
+                start(ROOT / "releases" / state["active"])
+            return
+        if not ci_passed(sha):
             return
         release = stage(sha)
         if release is None:
