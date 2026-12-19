@@ -1,8 +1,18 @@
 import { buildApp } from './app.js';
 import { migrate, pool } from './db.js';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const origin = process.env.PLANNER_ORIGIN ?? 'http://127.0.0.1:5173';
-await migrate();
+for (let attempt = 0; ; attempt++) {
+  try {
+    await migrate();
+    break;
+  } catch (error) {
+    const code = error instanceof Error && 'code' in error ? error.code : undefined;
+    if (attempt === 14 || (code !== 'ECONNREFUSED' && code !== '57P03')) throw error;
+    await delay(2000);
+  }
+}
 const initialSeed = process.env.PLANNER_INITIAL_PASSWORD_HASH_B64;
 if (initialSeed) {
   const initialHash = Buffer.from(initialSeed, 'base64').toString('utf8');
