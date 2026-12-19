@@ -29,7 +29,24 @@ export const eventInput = z.object({
 });
 
 export type EventInput = z.infer<typeof eventInput>;
-export type Entry = Omit<EventInput, 'endDate'> & { id: string; version: number; endDate: string };
+export const weekdaysInput = z.array(z.number().int().min(1).max(7)).min(1).max(7)
+  .refine(items => new Set(items).size === items.length);
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+export const emojiInput = z.string().trim().min(1).max(32)
+  .refine(value => [...graphemes.segment(value)].length === 1 &&
+    /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(value), 'Выбери один эмодзи.');
+export const markerInput = z.object({ emoji: emojiInput.nullable(), color: z.enum(colors) }).strict();
+export const timedInput = eventInput.refine(event => event.kind === 'timed' &&
+  durationMinutes(event) > 0 && durationMinutes(event) <= 1440,
+  'Событие в серии должно длиться не более суток.');
+export const seriesInput = z.object({
+  event: timedInput, weekdays: weekdaysInput, marker: markerInput,
+}).strict();
+export type SeriesInput = z.infer<typeof seriesInput>;
+export type Entry = Omit<EventInput, 'endDate'> & {
+  id: string; version: number; endDate: string;
+  series?: { id: string; originalDate: string; weekdays: number[]; emoji: string | null };
+};
 export const today = () => Temporal.Now.plainDateISO(zone);
 
 export function monthGrid(value: string) {
@@ -41,6 +58,17 @@ export function monthGrid(value: string) {
 
 export function asInstant(date: string, localTime: string) {
   return Temporal.PlainDateTime.from(`${date}T${localTime}`).toZonedDateTime(zone).toInstant().toString();
+}
+
+export function durationMinutes(event: EventInput) {
+  if (!event.startTime || !event.endTime) return 0;
+  return (Temporal.Instant.from(asInstant(event.endDate ?? event.date, event.endTime)).epochMilliseconds -
+    Temporal.Instant.from(asInstant(event.date, event.startTime)).epochMilliseconds) / 60000;
+}
+
+export function endAfter(date: string, time: string, minutes: number) {
+  const end = Temporal.PlainDateTime.from(`${date}T${time}`).toZonedDateTime(zone).add({ minutes });
+  return { endDate: end.toPlainDate().toString(), endTime: end.toPlainTime().toString({ smallestUnit: 'minute' }) };
 }
 
 export function visibleEnd(entry: Entry) {

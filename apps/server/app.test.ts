@@ -59,3 +59,60 @@ test('owner can create, edit and delete events with protected and versioned writ
   assert.equal((await app.inject({ method: 'POST', url: api + '/auth/logout', headers })).statusCode, 204);
   assert.equal((await app.inject({ url: calendar, headers })).statusCode, 401);
 });
+
+test('weekly series keep their marker, exceptions and historical hours across rule changes', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const app = await buildApp({ origin });
+  const seriesId = randomUUID();
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_series WHERE id=$1', [seriesId]);
+    await app.close();
+  });
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  assert.equal(login.statusCode, 200);
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const entry = { title: 'Тренировка', kind: 'timed', date: '2027-03-01', startTime: '12:00', endTime: '13:00', color: 'violet' };
+  const base = api + '/series/' + seriesId;
+  async function entries(month: string) {
+    const response = await app.inject({ url: api + '/months/' + month, headers });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json().entries.filter((row: { series?: { id: string } }) => row.series?.id === seriesId);
+  }
+  const created = await app.inject({ method: 'POST', url: api + '/series', headers,
+    payload: { id: seriesId, event: entry, weekdays: [1, 4], marker: { color: 'violet', emoji: '🏋️' } } });
+  assert.equal(created.statusCode, 201, created.body);
+  const baseline = await entries('2027-03');
+  assert.equal(baseline.find((row: { date: string }) => row.date === '2027-03-04').series.emoji, '🏋️');
+  const moved = await app.inject({ method: 'PUT', url: base + '/occurrences/2027-03-29', headers,
+    payload: { version: 1, scope: 'single', event: { ...entry, date: '2027-04-08', startTime: '16:00', endTime: '17:00' } } });
+  assert.equal(moved.statusCode, 204, moved.body);
+  assert.equal((await app.inject({ method: 'DELETE', url: base + '/occurrences/2027-03-18', headers,
+    payload: { version: 2, scope: 'single' } })).statusCode, 204);
+  const changed = await app.inject({ method: 'PUT', url: base + '/occurrences/2027-03-08', headers,
+    payload: { version: 3, scope: 'following', weekdays: [1, 4, 5], event: { ...entry, date: '2027-03-08', startTime: '14:00', endTime: '15:00' } } });
+  assert.equal(changed.statusCode, 204, changed.body);
+  const march = await entries('2027-03');
+  const on = (day: string) => march.find((row: { date: string }) => row.date === day);
+  assert.equal(on('2027-03-01').startTime, '12:00');
+  assert.equal(on('2027-03-08').startTime, '14:00');
+  assert.equal(on('2027-03-12').startTime, '14:00');
+  assert.equal(on('2027-03-18'), undefined);
+  assert.equal(on('2027-03-29'), undefined);
+  assert.equal((await app.inject({ method: 'PATCH', url: base + '/marker', headers,
+    payload: { version: 3, color: 'green', emoji: '🌿' } })).statusCode, 409);
+  assert.equal((await app.inject({ method: 'PATCH', url: base + '/marker', headers,
+    payload: { version: 4, color: 'green', emoji: '🌿' } })).statusCode, 204);
+  const april = await entries('2027-04');
+  const movedRow = april.find((row: { series: { originalDate: string } }) => row.series.originalDate === '2027-03-29');
+  assert.equal(movedRow.date, '2027-04-08');
+  assert.equal(movedRow.startTime, '16:00');
+  assert.equal(movedRow.series.emoji, '🌿');
+  assert.equal(movedRow.color, 'green');
+  assert.equal((await app.inject({ method: 'DELETE', url: base + '/occurrences/2027-03-22', headers,
+    payload: { version: 5, scope: 'following' } })).statusCode, 204);
+  assert.equal((await entries('2027-04')).length, 0);
+  assert.ok((await entries('2027-03')).some((row: { date: string }) => row.date === '2027-03-01'));
+  await app.inject({ method: 'POST', url: api + '/auth/logout', headers });
+});

@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { asInstant, eventInput, month, monthGrid } from '../../packages/domain/calendar.js';
 import type { Entry, EventInput } from '../../packages/domain/calendar.js';
 import { pool, transaction } from './db.js';
+import { expandSeries, registerSeries } from './series.js';
 
 const prefix = '/calendar/api/v1';
 const cookieName = 'planner_session';
@@ -121,12 +122,20 @@ export async function buildApp({ origin, web = false, log = false }: { origin: s
         const input = z.object({ month }).safeParse(request.params);
         if (!input.success) return invalid(reply);
         const dates = monthGrid(input.data.month);
-        const { rows } = await pool.query<Entry>(`
-          SELECT ${columns} FROM planner_event
-          WHERE daterange(starts_on, ends_on, '[]') && daterange($1::date, $2::date, '[]')
-          ORDER BY starts_on, starts_at NULLS FIRST, title, id
-        `, [dates[0].toString(), dates.at(-1)!.toString()]);
-        return { entries: rows };
+        const first = dates[0].toString();
+        const last = dates.at(-1)!.toString();
+        return transaction(async client => {
+          await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+          const { rows } = await client.query<Entry>(`
+            SELECT ${columns} FROM planner_event
+            WHERE daterange(starts_on, ends_on, '[]') && daterange($1::date, $2::date, '[]')
+          `, [first, last]);
+          const entries = [...rows, ...await expandSeries(client, first, last)];
+          entries.sort((a, b) => a.date.localeCompare(b.date) ||
+            (a.startTime ?? '').localeCompare(b.startTime ?? '') || a.title.localeCompare(b.title, 'ru') ||
+            a.id.localeCompare(b.id));
+          return { entries };
+        });
       });
       calendar.post('/events', async (request, reply) => {
         const input = createEntry.safeParse(request.body);
@@ -160,6 +169,7 @@ export async function buildApp({ origin, web = false, log = false }: { origin: s
           [params.data.id, input.data.version]);
         return deleted.rowCount ? reply.code(204).send() : conflict(reply);
       });
+      await registerSeries(calendar);
     });
   }, { prefix });
 

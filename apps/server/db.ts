@@ -56,6 +56,42 @@ const migrations = [`
     CHECK (kind <> 'note' OR ends_on = starts_on)
   );
   CREATE INDEX planner_event_dates_idx ON planner_event USING gist(daterange(starts_on, ends_on, '[]'));
+`, `
+  CREATE TABLE planner_series (
+    id uuid PRIMARY KEY,
+    color text NOT NULL CHECK (color IN ('violet', 'rose', 'green', 'blue', 'amber')),
+    emoji text,
+    stops_on date,
+    version integer NOT NULL DEFAULT 1
+  );
+  CREATE TABLE planner_series_rule (
+    series_id uuid NOT NULL REFERENCES planner_series ON DELETE CASCADE,
+    starts_on date NOT NULL,
+    weekdays smallint[] NOT NULL CHECK (cardinality(weekdays) BETWEEN 1 AND 7),
+    starts_at time NOT NULL,
+    minutes integer NOT NULL CHECK (minutes BETWEEN 1 AND 1440),
+    title text NOT NULL,
+    notes text NOT NULL DEFAULT '',
+    PRIMARY KEY (series_id, starts_on)
+  );
+  CREATE TABLE planner_series_exception (
+    series_id uuid NOT NULL REFERENCES planner_series ON DELETE CASCADE,
+    original_on date NOT NULL,
+    starts_on date,
+    ends_on date,
+    starts_at timestamptz,
+    ends_at timestamptz,
+    title text,
+    notes text,
+    PRIMARY KEY (series_id, original_on),
+    CHECK (
+      (starts_on IS NULL AND ends_on IS NULL AND starts_at IS NULL AND ends_at IS NULL AND title IS NULL)
+      OR (starts_on IS NOT NULL AND ends_on IS NOT NULL AND ends_on >= starts_on
+        AND starts_at IS NOT NULL AND ends_at IS NOT NULL AND ends_at > starts_at AND title IS NOT NULL)
+    )
+  );
+  CREATE INDEX planner_exception_dates_idx ON planner_series_exception USING gist(daterange(starts_on, ends_on, '[]'))
+    WHERE starts_on IS NOT NULL;
 `];
 
 export async function migrate() {

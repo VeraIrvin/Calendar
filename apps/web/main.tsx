@@ -1,40 +1,19 @@
 import { StrictMode, useEffect, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock3, LogOut, Plus, X } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, LogOut, Plus, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
-import { colors, eventInput, monthGrid, today, visibleEnd } from '../../packages/domain/calendar.js';
-import type { Color, Entry, EventInput } from '../../packages/domain/calendar.js';
+import { monthGrid, today, visibleEnd } from '../../packages/domain/calendar.js';
+import type { Entry } from '../../packages/domain/calendar.js';
+import { api, ApiError, description } from './api.js';
+import { Dialog } from './dialog.js';
+import { Editor, MarkerEditor, EventMarker, weekdays } from './editor.js';
 import './style.css';
 
-const endpoints = '/calendar/api/v1';
-const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
-const kinds = { timed: 'Со временем', note: 'Пометка', period: 'Период' } as const;
-const colorNames: Record<Color, string> = { violet: 'Лавандовый', rose: 'Розовый', green: 'Зелёный', blue: 'Голубой', amber: 'Янтарный' };
-
-class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message); }
-}
-
-async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(endpoints + path, {
-    method, signal,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
-    throw new ApiError(response.status, data.message ?? 'Не удалось подключиться к календарю.');
-  }
-  return response.status === 204 ? undefined as T : response.json();
-}
-
-const description = (error: unknown) =>
-  error instanceof ApiError ? error.message : 'Не удалось подключиться. Попробуй ещё раз.';
 const cap = (text: string) => text[0].toUpperCase() + text.slice(1);
 const monthLabel = (date: Temporal.PlainDate) => cap(date.toLocaleString('ru-RU', { month: 'long', year: 'numeric' }).replace(/\s*г\.$/, ''));
 const shortDate = (date: Temporal.PlainDate) => date.toLocaleString('ru-RU', { day: 'numeric', month: 'long' });
-const clock = (event: Entry) => event.kind === 'timed' ? `${event.startTime}–${event.endTime}` : kinds[event.kind];
+const clock = (event: Entry) => event.kind === 'timed' ? `${event.startTime}–${event.endTime}` : event.kind === 'period' ? 'Период' : 'Без времени';
 
 function Brand() {
   return <div className="brand"><span className="brand-icon"><CalendarDays size={21} /></span><span>Planner</span></div>;
@@ -59,7 +38,7 @@ function Login({ signedIn }: { signedIn: (user: string) => void }) {
   }
   return <main className="login">
     <section className="login-card">
-      <Brand />
+      <span className="air-symbol" role="img" aria-label="Алхимический символ воздуха 🜁" />
       <h1>Личный календарь</h1>
       <form onSubmit={submit}>
         <label>Логин<input name="username" autoComplete="username" autoCapitalize="none" required maxLength={48} /></label>
@@ -71,101 +50,6 @@ function Login({ signedIn }: { signedIn: (user: string) => void }) {
   </main>;
 }
 
-function Dialog({ children, close }: { children: ReactNode; close: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current;
-    dialog?.showModal();
-    return () => dialog?.close();
-  }, []);
-  return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={event => { event.preventDefault(); close(); }}>
-    {children}
-  </dialog>;
-}
-
-function Editor({ selected, entry, close, saved, unauthorized }: {
-  selected: string; entry?: Entry; close: () => void; saved: (date: string) => void; unauthorized: () => void;
-}) {
-  const [kind, setKind] = useState<EventInput['kind']>(entry?.kind ?? 'timed');
-  const [date, setDate] = useState(entry?.date ?? selected);
-  const [endDate, setEndDate] = useState(entry?.endDate ?? selected);
-  const [color, setColor] = useState<Color>(entry?.color ?? 'violet');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState(false);
-  const [id] = useState(() => entry?.id ?? crypto.randomUUID());
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    let title = String(form.get('title'));
-    let startTime = String(form.get('startTime') ?? '');
-    const shorthand = /^(.*?)\s+((?:[01]\d|2[0-3]):[0-5]\d)$/.exec(title.trim());
-    if (kind === 'timed' && !startTime && shorthand) [, title, startTime] = shorthand;
-    const candidate = eventInput.safeParse({
-      title, kind, color, date, endDate: kind === 'note' ? date : endDate,
-      startTime: kind === 'timed' ? startTime || undefined : undefined,
-      endTime: kind === 'timed' ? String(form.get('endTime') ?? '') || undefined : undefined,
-      notes: String(form.get('notes') ?? ''),
-    });
-    if (!candidate.success) {
-      setError(candidate.error.issues.find(issue => issue.code === 'custom')?.message ?? 'Заполни название, даты и время.');
-      return;
-    }
-    await change(entry ? 'PUT' : 'POST',
-      entry ? { version: entry.version, event: candidate.data } : { id, event: candidate.data }, date);
-  }
-  async function change(method: string, data: unknown, day: string) {
-    setBusy(true);
-    setError('');
-    try {
-      const target = method === 'POST' ? '/events' : '/events/' + id;
-      await api(target, method, data);
-      saved(day);
-    } catch (failure) {
-      if (failure instanceof ApiError && failure.status === 401) unauthorized();
-      else setError(description(failure));
-    } finally { setBusy(false); }
-  }
-  return <Dialog close={() => { if (!busy) close(); }}>
-    <div className="dialog-heading">
-      <h2 id="dialog-title">{entry ? 'Изменить событие' : 'Новое событие'}</h2>
-      <button className="icon" aria-label="Закрыть" onClick={close} disabled={busy}><X size={20} /></button>
-    </div>
-    <form className="editor" onSubmit={submit}>
-      <div className="segments" aria-label="Тип записи">
-        {Object.entries(kinds).map(([key, label]) => <button key={key} type="button" aria-pressed={kind === key}
-          onClick={() => setKind(key as EventInput['kind'])}>{label}</button>)}
-      </div>
-      <label>Название<input name="title" autoFocus defaultValue={entry?.title} placeholder="Например, встреча" required maxLength={120} /></label>
-      <div className="form-grid">
-        <label>Дата<input type="date" value={date} required onChange={event => {
-          const value = event.target.value;
-          if (endDate === date || endDate < value) setEndDate(value);
-          setDate(value);
-        }} /></label>
-        {kind !== 'note' && <label>Дата окончания<input type="date" min={date} value={endDate} required onChange={event => setEndDate(event.target.value)} /></label>}
-        {kind === 'timed' && <>
-          <label>Начало, МСК<input type="time" name="startTime" defaultValue={entry?.startTime} /></label>
-          <label>Окончание, МСК<input type="time" name="endTime" defaultValue={entry?.endTime} required /></label>
-        </>}
-      </div>
-      <label>Заметка<textarea name="notes" rows={2} defaultValue={entry?.notes} maxLength={2000} /></label>
-      <fieldset className="palette"><legend>Цвет</legend>
-        {colors.map(value => <button key={value} type="button" className={`swatch ${value}`} aria-label={colorNames[value]}
-          aria-pressed={color === value} onClick={() => setColor(value)} />)}
-      </fieldset>
-      {error && <p className="error" role="alert">{error}</p>}
-      <div className="form-actions">
-        {entry && (confirm
-          ? <button className="danger" type="button" disabled={busy} onClick={() => void change('DELETE', { version: entry.version }, selected)}>Да, удалить</button>
-          : <button className="text-button delete" type="button" onClick={() => setConfirm(true)}>Удалить</button>)}
-        <button className="secondary cancel" type="button" disabled={busy} onClick={close}>Отмена</button>
-        <button className="primary" disabled={busy}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
-      </div>
-    </form>
-  </Dialog>;
-}
-
 function Calendar({ username, signedOut }: { username: string; signedOut: () => void }) {
   const [current, setCurrent] = useState(today);
   const [selected, setSelected] = useState(() => today().toString());
@@ -175,9 +59,12 @@ function Calendar({ username, signedOut }: { username: string; signedOut: () => 
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [editor, setEditor] = useState<{ entry?: Entry } | null>(null);
+  const [marker, setMarker] = useState<Entry | null>(null);
   const [picker, setPicker] = useState(false);
   const [mobileDay, setMobileDay] = useState(false);
   const touch = useRef<{ x: number; y: number } | null>(null);
+  const details = useRef<HTMLElement>(null);
+  const selectedCell = useRef<HTMLButtonElement>(null);
   const days = monthGrid(month);
   const currentKey = current.toString();
   const active = Temporal.PlainDate.from(selected);
@@ -216,6 +103,12 @@ function Calendar({ username, signedOut }: { username: string; signedOut: () => 
     };
   }, [month, revision, signedOut]);
 
+  useEffect(() => {
+    if (mobileDay && window.matchMedia('(max-width: 660px)').matches) {
+      details.current?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [mobileDay, selected]);
+
   function select(date: Temporal.PlainDate, detail = false) {
     const key = date.toString();
     const newMonth = key.slice(0, 7);
@@ -235,35 +128,30 @@ function Calendar({ username, signedOut }: { username: string; signedOut: () => 
   const dayEntries = (key: string) => entries.filter(item => item.date <= key && visibleEnd(item) >= key);
   const selectedEntries = dayEntries(selected);
   return <div className="shell">
-    <aside className="sidebar">
+    <header className="site-bar">
       <Brand />
-      <div className="nav-active"><CalendarDays size={19} /> <span>Календарь</span></div>
       <div className="profile">
-        <span className="avatar">{username.slice(0, 1).toUpperCase()}</span>
+        <button className="primary new-event" onClick={() => setEditor({})}><Plus size={17} /> Новое событие</button>
         <span className="profile-name">{username}</span>
         <button className="icon logout" aria-label="Выйти" title="Выйти" onClick={async () => {
           try { await api('/auth/logout', 'POST'); signedOut(); }
           catch (failure) { setError(description(failure)); }
         }}><LogOut size={17} /></button>
       </div>
-    </aside>
-    <main className="workspace">
+    </header>
+    <main className="workspace" aria-label="Календарь">
       <header className="page-header">
-        <div><p className="eyebrow">{cap(current.toLocaleString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' }))}</p><h1>Календарь</h1></div>
-        <button className="primary new-event" onClick={() => setEditor({})}><Plus size={19} /> <span>Новое событие</span></button>
+        <h1><button className="month-title" aria-label="Выбрать месяц и год" onClick={() => setPicker(true)}>
+          {monthLabel(Temporal.PlainDate.from(month + '-01'))}<ChevronDown size={16} />
+        </button></h1>
+        <div className="navigation">
+          <button className="secondary today" onClick={() => select(today())}>Сегодня</button>
+          <button className="icon nav" aria-label="Предыдущий месяц" onClick={() => shift(-1)}><ChevronLeft size={18} /></button>
+          <button className="icon nav" aria-label="Следующий месяц" onClick={() => shift(1)}><ChevronRight size={18} /></button>
+        </div>
       </header>
       <div className="workspace-grid">
         <section className="calendar-card" aria-label="Календарь на месяц">
-          <div className="calendar-toolbar">
-            <button className="month-title" aria-label="Выбрать месяц и год" onClick={() => setPicker(true)}>
-              {monthLabel(Temporal.PlainDate.from(month + '-01'))}<ChevronDown size={16} />
-            </button>
-            <div className="navigation">
-              <button className="secondary today" onClick={() => select(today())}>Сегодня</button>
-              <button className="icon nav" aria-label="Предыдущий месяц" onClick={() => shift(-1)}><ChevronLeft size={19} /></button>
-              <button className="icon nav" aria-label="Следующий месяц" onClick={() => shift(1)}><ChevronRight size={19} /></button>
-            </div>
-          </div>
           <div className="weekday-row">{weekdays.map(name => <span key={name}>{name}</span>)}</div>
           <div className="month-grid"
             onTouchStart={event => { const point = event.touches[0]; touch.current = { x: point.clientX, y: point.clientY }; }}
@@ -278,41 +166,53 @@ function Calendar({ username, signedOut }: { username: string; signedOut: () => 
               const key = date.toString();
               const items = dayEntries(key);
               return <button key={key} className={`day ${key.slice(0, 7) === month ? '' : ' outside'} ${key === selected ? ' selected' : ''}`}
+                ref={key === selected ? selectedCell : undefined}
                 aria-label={`${shortDate(date)}, событий: ${items.length}`} aria-pressed={key === selected}
                 aria-current={key === currentKey ? 'date' : undefined} onClick={() => select(date, true)}>
                 <span className={`day-number ${key === currentKey ? 'current' : ''}`}>{date.day}</span>
-                {items.slice(0, 2).map(item => <span key={item.id} className={`event-chip ${item.color}`}>
-                  {item.kind === 'timed' && item.date === key && <span className="chip-time">{item.startTime} </span>}
-                  <span>{item.title}</span>
-                </span>)}
-                {items.length > 2 && <span className="overflow-count">ещё {items.length - 2}</span>}
+                <span className="cell-entries">
+                  {items.slice(0, 2).map(item => <span key={item.id} className="event-chip">
+                    <EventMarker color={item.color} emoji={item.series?.emoji} />
+                    <span className="chip-label">{item.kind === 'timed' && item.date === key && <span className="chip-time">{item.startTime} </span>}{item.title}</span>
+                  </span>)}
+                  {items.length > 2 && <span className="overflow-count">+{items.length - 2}</span>}
+                </span>
               </button>;
             })}
           </div>
           {error && <p className="calendar-error error" role="alert">{error} <button className="text-button" onClick={() => setRevision(x => x + 1)}>Повторить</button></p>}
         </section>
-        <section className={`day-card ${mobileDay ? ' day-open' : ''}`} aria-label="Детали дня">
+        <section className={`day-card ${mobileDay ? ' day-open' : ''}`} aria-label="Детали дня" ref={details}>
           <div className="day-header">
-            <div><p className="eyebrow">{cap(active.toLocaleString('ru-RU', { weekday: 'long' }))}</p><h2>{shortDate(active)}</h2></div>
-            <button className="icon mobile-close" aria-label="Закрыть день" onClick={() => setMobileDay(false)}><X size={19} /></button>
+            <h2>{cap(active.toLocaleString('ru-RU', { weekday: 'long', month: 'long', day: 'numeric' }))}</h2>
+            <div className="day-actions">
+              <span className="day-meta">МСК</span>
+              <button className="icon mobile-close" aria-label="Закрыть день" onClick={() => {
+                setMobileDay(false); selectedCell.current?.focus();
+              }}><X size={19} /></button>
+            </div>
           </div>
-          <div className="day-meta"><Clock3 size={15} /> Московское время</div>
           {loading ? <p className="day-status" role="status">Загружаем события…</p> : error ? <p className="day-status">Не удалось обновить день.</p>
             : selectedEntries.length ? <ul className="agenda">{selectedEntries.map(item =>
-              <li key={item.id}><button className="agenda-item" onClick={() => setEditor({ entry: item })}>
-                <span className={`agenda-mark ${item.color}`} /><span><b>{item.title}</b><small>{clock(item)}</small></span>
-              </button></li>)}</ul> : <div className="empty">
-                <span className="empty-icon"><CalendarDays size={26} strokeWidth={1.6} /></span><strong>Свободный день</strong>
-              </div>}
-          <button className="add-day" onClick={() => setEditor({})}><Plus size={17} /> Добавить событие</button>
+              <li key={item.id}>
+                <button className="agenda-item" onClick={() => setEditor({ entry: item })}>
+                  <EventMarker color={item.color} emoji={item.series?.emoji} />
+                  <small>{clock(item)}</small><b>{item.title}</b>
+                </button>
+                {item.series && <button className="text-button marker-action" onClick={() => setMarker(item)}
+                  aria-label={`Значок серии «${item.title}»`}>Значок</button>}
+              </li>)}</ul> : <p className="empty">Свободный день</p>}
         </section>
       </div>
       {editor && <Editor selected={selected} entry={editor.entry} close={() => setEditor(null)} unauthorized={signedOut}
         saved={value => {
-          closeEditor();
+          setEditor(null);
           select(Temporal.PlainDate.from(value), true);
           setRevision(previous => previous + 1);
         }} />}
+      {marker && <MarkerEditor entry={marker} close={() => setMarker(null)} unauthorized={signedOut} saved={() => {
+        setMarker(null); setRevision(previous => previous + 1);
+      }} />}
       {picker && <Dialog close={() => setPicker(false)}>
         <div className="dialog-heading"><h2 id="dialog-title">Месяц и год</h2><button className="icon" aria-label="Закрыть" onClick={() => setPicker(false)}><X size={20} /></button></div>
         <form className="editor" onSubmit={event => {
@@ -333,7 +233,6 @@ function Calendar({ username, signedOut }: { username: string; signedOut: () => 
     </main>
   </div>;
 
-  function closeEditor() { setEditor(null); }
 }
 
 function App() {
