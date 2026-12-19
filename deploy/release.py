@@ -137,8 +137,11 @@ def ready():
 
 
 def start(release):
-    compose(release, "up", "-d", "--no-build", "--pull", "never", "--wait",
-            "--wait-timeout", "90", "--remove-orphans")
+    # The app shares the database container's network. Podman cannot replace
+    # the database container while the app still depends on it.
+    compose(release, "up", "-d", "--no-build", "--pull", "never", "--no-recreate", "db")
+    compose(release, "up", "-d", "--no-build", "--pull", "never", "--no-deps", "--wait",
+            "--wait-timeout", "90", "app")
     for _ in range(15):
         if ready():
             return

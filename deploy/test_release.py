@@ -3,8 +3,20 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from unittest.mock import call
 
 import release
+
+
+class ContainerStartTests(unittest.TestCase):
+    def test_app_update_keeps_the_existing_database_container(self):
+        path = Path("/release")
+        with patch.object(release, "compose") as compose, patch.object(release, "ready", return_value=True):
+            release.start(path)
+        self.assertEqual(compose.call_args_list, [
+            call(path, "up", "-d", "--no-build", "--pull", "never", "--no-recreate", "db"),
+            call(path, "up", "-d", "--no-build", "--pull", "never", "--no-deps", "--wait", "--wait-timeout", "90", "app"),
+        ])
 
 
 class ReleaseTests(unittest.TestCase):
