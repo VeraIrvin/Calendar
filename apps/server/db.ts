@@ -104,6 +104,8 @@ const migrations = [`
       OR (kind IN ('note', 'period') AND unavailable_from IS NOT NULL AND unavailable_through IS NOT NULL
           AND starts_on <= unavailable_from AND unavailable_from <= unavailable_through AND unavailable_through <= ends_on)
     );
+`, `
+  ALTER TABLE planner_event ADD COLUMN emoji text;
 `];
 
 export async function migrate() {

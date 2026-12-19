@@ -7,6 +7,10 @@ export type Color = typeof colors[number];
 export const day = z.iso.date();
 const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 export const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+export const emojiInput = z.string().trim().min(1).max(32)
+  .refine(value => [...graphemes.segment(value)].length === 1 &&
+    /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(value), 'Выбери один эмодзи.');
 export const eventInput = z.object({
   title: z.string().trim().min(1).max(120),
   kind: z.enum(['timed', 'note', 'period']),
@@ -16,6 +20,7 @@ export const eventInput = z.object({
   endTime: time.optional(),
   unavailability: z.object({ from: day, through: day }).strict().nullish(),
   color: z.enum(colors),
+  emoji: emojiInput.nullish(),
   notes: z.string().trim().max(2000).optional(),
 }).strict().superRefine((entry, context) => {
   const end = entry.endDate ?? entry.date;
@@ -39,10 +44,6 @@ export const weekdaysInput = z.array(z.number().int().min(1).max(7)).min(1).max(
   .refine(items => new Set(items).size === items.length);
 export const maxWeekInterval = 2_147_483_647;
 export const weekIntervalInput = z.number().int().min(1).max(maxWeekInterval);
-const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-export const emojiInput = z.string().trim().min(1).max(32)
-  .refine(value => [...graphemes.segment(value)].length === 1 &&
-    /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(value), 'Выбери один эмодзи.');
 export const markerInput = z.object({ emoji: emojiInput.nullable(), color: z.enum(colors) }).strict();
 export const timedInput = eventInput.refine(event => event.kind === 'timed' &&
   durationMinutes(event) > 0 && durationMinutes(event) <= 1440,

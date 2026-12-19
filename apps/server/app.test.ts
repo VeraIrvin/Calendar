@@ -46,10 +46,12 @@ test('owner can create, edit and delete events with protected and versioned writ
   const jsonHeaders = { ...headers, 'content-type': 'application/json' };
   assert.equal((await app.inject({ method: 'POST', url: api + '/events', headers: jsonHeaders,
     payload: { id, event: { ...entry, endTime: '11:00' } } })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'POST', url: api + '/events', headers,
+    payload: { id, event: { ...entry, emoji: '🌿🌱' } } })).statusCode, 400);
   const first = await app.inject({ method: 'POST', url: api + '/events', headers, payload: { id, event: entry } });
   assert.equal(first.statusCode, 201);
   assert.equal((await app.inject({ method: 'POST', url: api + '/events', headers, payload: { id, event: entry } })).statusCode, 200);
-  const vacation = { title: 'Период', kind: 'period', date: '2026-12-20', endDate: '2027-01-03', color: 'blue',
+  const vacation = { title: 'Период', kind: 'period', date: '2026-12-20', endDate: '2027-01-03', color: 'blue', emoji: '🏝️',
     unavailability: { from: '2026-12-24', through: '2027-01-02' },
   };
   assert.equal((await app.inject({ method: 'POST', url: api + '/events', headers,
@@ -59,9 +61,14 @@ test('owner can create, edit and delete events with protected and versioned writ
   const read = await app.inject({ url: calendar, headers });
   assert.equal(read.statusCode, 200);
   assert.equal(read.json().entries.find((row: { id: string }) => row.id === id).startTime, '12:00');
-  assert.deepEqual(read.json().entries.find((row: { id: string }) => row.id === period).unavailability, vacation.unavailability);
-  assert.equal((await app.inject({ method: 'PUT', url: api + '/events/' + period, headers,
-    payload: { version: 1, event: { ...vacation, unavailability: null } } })).json().unavailability, null);
+  const savedPeriod = read.json().entries.find((row: { id: string }) => row.id === period);
+  assert.deepEqual(savedPeriod.unavailability, vacation.unavailability);
+  assert.equal(savedPeriod.emoji, vacation.emoji);
+  const editedPeriod = await app.inject({ method: 'PUT', url: api + '/events/' + period, headers,
+    payload: { version: 1, event: { ...vacation, unavailability: null, emoji: null } } });
+  assert.equal(editedPeriod.statusCode, 200);
+  assert.equal(editedPeriod.json().unavailability, null);
+  assert.equal(editedPeriod.json().emoji, null);
   assert.equal((await app.inject({ method: 'PUT', url: api + '/events/' + id, headers,
     payload: { version: 1, event: { ...entry, title: 'Изменено' } } })).json().version, 2);
   assert.equal((await app.inject({ method: 'DELETE', url: api + '/events/' + id, headers, payload: { version: 1 } })).statusCode, 409);

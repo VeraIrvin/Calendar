@@ -11,6 +11,7 @@ import { EmojiPicker } from './emoji-picker.js';
 export const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 const colorNames: Record<Color, string> = { violet: 'Лавандовый', rose: 'Розовый', green: 'Зелёный', blue: 'Голубой', amber: 'Янтарный' };
 const lengths = [[30, '30 мин'], [60, '1 час'], [90, '1,5 часа'], [120, '2 часа'], [180, '3 часа']] as const;
+const hoursFormat = new Intl.NumberFormat('ru-RU', { useGrouping: false, maximumFractionDigits: 4 });
 const shortDate = (date: string) => Temporal.PlainDate.from(date).toLocaleString('ru-RU', { day: 'numeric', month: 'long' });
 type Display = { color: Color; emoji: string };
 type Panel = 'dates' | 'time' | 'repeat' | 'marker' | 'emoji' | 'unavailable';
@@ -20,8 +21,8 @@ export function EventMarker({ color, emoji }: { color: Color; emoji?: string | n
     ? <span className="event-emoji">{emoji}</span> : <span className="event-square" />}</span>;
 }
 
-function MarkerFields({ value, change, series, openEmoji = false }: {
-  value: Display; change: (value: Display) => void; series: boolean; openEmoji?: boolean;
+function MarkerFields({ value, change, openEmoji = false }: {
+  value: Display; change: (value: Display) => void; openEmoji?: boolean;
 }) {
   const [picking, setPicking] = useState(openEmoji);
   const pickerButton = useRef<HTMLButtonElement>(null);
@@ -30,12 +31,12 @@ function MarkerFields({ value, change, series, openEmoji = false }: {
       {colors.map(color => <button key={color} type="button" className="option marker-option"
         aria-label={colorNames[color]} aria-pressed={value.color === color && !value.emoji}
         onClick={() => { change({ color, emoji: '' }); setPicking(false); }}><EventMarker color={color} /></button>)}
-      {series && <button className="option" type="button" ref={pickerButton} aria-expanded={picking}
+      <button className="option" type="button" ref={pickerButton} aria-expanded={picking}
         onClick={() => setPicking(!picking)}>
         {value.emoji && <EventMarker color={value.color} emoji={value.emoji} />} Выбрать эмодзи
-      </button>}
+      </button>
     </div>
-    {series && picking && <EmojiPicker value={value.emoji} onChoose={emoji => {
+    {picking && <EmojiPicker value={value.emoji} onChoose={emoji => {
       change({ ...value, emoji });
       setPicking(false);
       pickerButton.current?.focus();
@@ -73,7 +74,7 @@ export function MarkerEditor({ entry, close, saved, unauthorized }: {
     </div>
     <form className="editor" onSubmit={submit}>
       <p className="editor-series-name">{entry.title}</p>
-      <MarkerFields value={value} change={setValue} series />
+      <MarkerFields value={value} change={setValue} />
       {error && <p className="error" role="alert">{error}</p>}
       <div className="form-actions"><button className="primary" disabled={busy}>Сохранить</button></div>
     </form>
@@ -89,12 +90,12 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
   const [last, setLast] = useState(entry?.endDate ?? selected);
   const [period, setPeriod] = useState(entry?.kind === 'period');
   const [time, setTime] = useState(entry?.startTime ?? '');
-  const [minutes, setMinutes] = useState<number | ''>(() => entry?.kind === 'timed' ? durationMinutes(entry) : 60);
-  const [customDuration, setCustomDuration] = useState(false);
+  const [presetMinutes, setPresetMinutes] = useState(() => entry?.kind === 'timed' ? durationMinutes(entry) : 60);
+  const [customHours, setCustomHours] = useState<string | null>(null);
   const [repeat, setRepeat] = useState(!!entry?.series);
   const [week, setWeek] = useState(() => entry?.series?.weekdays ?? [Temporal.PlainDate.from(selected).dayOfWeek]);
   const [weekInterval, setWeekInterval] = useState<number | ''>(entry?.series?.weekInterval ?? 1);
-  const [display, setDisplay] = useState<Display>({ color: entry?.color ?? 'violet', emoji: '' });
+  const [display, setDisplay] = useState<Display>({ color: entry?.color ?? 'violet', emoji: entry?.emoji ?? '' });
   const [unavailable, setUnavailable] = useState<EventInput['unavailability'] | 'full'>(() => {
     const range = entry?.unavailability;
     return range && range.from === entry.date && range.through === entry.endDate ? 'full' : range ?? null;
@@ -113,10 +114,19 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
     ? unavailable === 'full' || !period ? { from: date, through: lastDay }
       : { from: insideEntry(unavailable.from), through: insideEntry(unavailable.through) }
     : null;
-  const shownEnd = date && beginning && minutes ? endAfter(date, beginning, minutes) : null;
+  const hoursText = customHours?.trim() ?? '';
+  const hours = /^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(hoursText) ? Number(hoursText.replace(',', '.')) : NaN;
+  const minutes = customHours === null ? presetMinutes : Math.round(hours * 60);
+  const showCustomHours = customHours !== null || !lengths.some(([value]) => value === presetMinutes);
+  let shownEnd: ReturnType<typeof endAfter> | null = null;
+  if (date && beginning && Number.isSafeInteger(minutes) && minutes > 0) {
+    try { shownEnd = endAfter(date, beginning, minutes); }
+    catch (failure) { if (!(failure instanceof RangeError)) throw failure; }
+  }
   const scheduleDateLocked = !!series && scope === 'following';
   const dateLabel = date ? shortDate(date) + (period && last && last !== date ? ' — ' + shortDate(last) : '') : 'Выбрать дату';
-  const timeLabel = shownEnd ? `${beginning}–${shownEnd.endTime}${shownEnd.endDate !== date ? ' (+1 день)' : ''} МСК` : '+ Время';
+  const daysUntilEnd = shownEnd ? Temporal.PlainDate.from(date).until(shownEnd.endDate).days : 0;
+  const timeLabel = shownEnd ? `${beginning}–${shownEnd.endTime}${daysUntilEnd ? ` (+${daysUntilEnd} дн.)` : ''} МСК` : '+ Время';
   const repeatLabel = !repeat ? 'Повторить' : weekInterval === 1 ? 'Еженедельно' : weekInterval ? `Интервал ${weekInterval} нед.` : 'Повтор';
   const occurrenceUrl = series && `/series/${series.id}/occurrences/${series.originalDate}`;
 
@@ -151,9 +161,9 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (confirm || busy) return;
-    if (beginning && (!minutes || !shownEnd)) { setError('Укажи длительность.'); return; }
+    if (beginning && !shownEnd) { setError('Укажи длительность в часах.'); setPanel('time'); return; }
     if (repeat && !beginning) { setError('Укажи время начала серии.'); setPanel('time'); return; }
-    if (repeat && (!week.length || (minutes && minutes > 1440))) {
+    if (repeat && (!week.length || minutes > 1440 || hours > 24)) {
       setError('Выбери дни недели и длительность до суток.');
       return;
     }
@@ -167,6 +177,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
       kind: period ? 'period' : beginning ? 'timed' : 'note',
       date, endDate: period ? last : shownEnd?.endDate ?? date, color: display.color,
       startTime: beginning || undefined, endTime: shownEnd?.endTime, notes: entry?.notes, unavailability: unavailableRange,
+      emoji: repeat ? undefined : display.emoji || null,
     });
     if (!candidate.success) {
       setError(candidate.error.issues.find(issue => issue.code === 'custom')?.message ?? 'Заполни название, дату и время.');
@@ -199,7 +210,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
         <input aria-label="Название" name="title" autoFocus placeholder="Например, встреча 12:00" required maxLength={120}
           value={title} onChange={event => setTitle(event.target.value)} />
         {!series && <button className="option marker-option" type="button" aria-label="Цвет или значок"
-          aria-expanded={panel === 'marker' || panel === 'emoji'} onClick={() => toggle(panel === 'emoji' ? 'emoji' : 'marker')}><EventMarker color={display.color} emoji={repeat ? display.emoji : ''} /></button>}
+          aria-expanded={panel === 'marker' || panel === 'emoji'} onClick={() => toggle(panel === 'emoji' ? 'emoji' : 'marker')}><EventMarker {...display} /></button>}
       </div>
       {series && <div className="segments" role="group" aria-label="Область изменения">
         <button type="button" aria-pressed={scope === 'single'} onClick={() => changeScope('single')}>Только это событие</button>
@@ -229,7 +240,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
           onChange={event => { if (event.target.value) setUnavailable({ ...unavailableRange, through: event.target.value }); }} /></label>
       </div>}
       {(panel === 'marker' || panel === 'emoji') && <div className="editor-panel">
-        <MarkerFields key={panel} value={display} change={setDisplay} series={repeat} openEmoji={panel === 'emoji'} />
+        <MarkerFields key={panel} value={display} change={setDisplay} openEmoji={panel === 'emoji'} />
       </div>}
       {panel === 'dates' && <div className="editor-panel form-grid">
         <label>{scheduleDateLocked ? 'С какой даты применить' : 'Дата'}<input type="date" value={date} required readOnly={scheduleDateLocked}
@@ -251,15 +262,18 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
         }} /></label>
         <div className="form-options" aria-label="Длительность">
           {lengths.map(([value, label]) => <button className="option" key={value} type="button"
-            aria-pressed={minutes === value} onClick={() => setMinutes(value)}>{label}</button>)}
+            aria-pressed={customHours === null && presetMinutes === value} onClick={() => {
+              setPresetMinutes(value);
+              setCustomHours(null);
+            }}>{label}</button>)}
         </div>
-        {(customDuration || !lengths.some(([value]) => value === minutes)) &&
-          <label>Длительность, мин<input type="number" inputMode="numeric" min={1} max={repeat ? 1440 : undefined} value={minutes}
-            onChange={event => setMinutes(event.target.value ? event.target.valueAsNumber : '')} /></label>}
+        {showCustomHours &&
+          <label>Длительность, часы<input inputMode="decimal" autoFocus placeholder="Например, 1,5"
+            value={customHours ?? hoursFormat.format(presetMinutes / 60)} onChange={event => setCustomHours(event.target.value)} /></label>}
         <div className="form-options">
           {!repeat && <button className="text-button" type="button" onClick={withoutTime}>Без времени</button>}
-          {!customDuration && lengths.some(([value]) => value === minutes) &&
-            <button className="text-button" type="button" onClick={() => setCustomDuration(true)}>Своя длительность</button>}
+          {!showCustomHours &&
+            <button className="text-button" type="button" onClick={() => setCustomHours(hoursFormat.format(presetMinutes / 60))}>Своя длительность</button>}
           <button className="text-button" type="button" onClick={() => setPanel(null)}>Готово</button>
         </div>
       </div>}

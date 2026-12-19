@@ -247,7 +247,7 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
                     onPointerMove={drag.track} onPointerUp={event => drag.finish(event, true)}
                     onPointerCancel={drag.finish} onLostPointerCapture={drag.finish} onContextMenu={event => event.preventDefault()}
                     onClick={event => { if (!event.detail || !drag.suppressedClick.current) setEditor({ entry: item }); }}>
-                    <EventMarker color={item.color} emoji={item.series?.emoji} />
+                    <EventMarker color={item.color} emoji={item.series?.emoji ?? item.emoji} />
                     <span className="chip-label">{item.kind === 'timed' && item.date === key && <span className="chip-time">{item.startTime} </span>}{item.title}</span>
                   </button>)}
                   {overflow > 0 && <span className="overflow-count">+{overflow}</span>}
@@ -275,7 +275,7 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
             : selectedEntries.length ? <ul className="agenda">{selectedEntries.map(item =>
               <li key={item.id}>
                 <button className="agenda-item" onClick={() => setEditor({ entry: item })}>
-                  <EventMarker color={item.color} emoji={item.series?.emoji} />
+                  <EventMarker color={item.color} emoji={item.series?.emoji ?? item.emoji} />
                   <small>{clock(item)}</small><b>{item.title}</b>
                 </button>
                 {item.series && <button className="text-button marker-action" onClick={() => setMarker(item)}
@@ -285,7 +285,7 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
       </div>
       {drag.preview && <div className="drag-preview" aria-hidden="true"
         style={{ left: Math.max(6, Math.min(drag.preview.x + 12, window.innerWidth - 180)), top: drag.preview.y + 12 }}>
-        <EventMarker color={drag.preview.entry.color} emoji={drag.preview.entry.series?.emoji} />
+        <EventMarker color={drag.preview.entry.color} emoji={drag.preview.entry.series?.emoji ?? drag.preview.entry.emoji} />
         <span className="chip-label">{drag.preview.entry.title}</span>
       </div>}
       {editor && <Editor selected={selected} entry={editor.entry} close={() => setEditor(null)} unauthorized={signedOut}
