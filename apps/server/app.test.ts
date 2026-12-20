@@ -51,25 +51,29 @@ test('owner can create, edit and delete events with protected and versioned writ
     payload: { id, event: { ...entry, emoji: '🌿🌱' } } })).statusCode, 400);
   const first = await app.inject({ method: 'POST', url: api + '/events', headers, payload: { id, event: entry } });
   assert.equal(first.statusCode, 201);
+  assert.equal(first.json().intensity, 'normal');
   assert.equal((await app.inject({ method: 'POST', url: api + '/events', headers, payload: { id, event: entry } })).statusCode, 200);
-  const vacation = { title: 'Период', kind: 'period', date: '2026-12-20', endDate: '2027-01-03', color: 'blue', emoji: '🏝️',
+  const vacation = { title: 'Период', kind: 'period', date: '2026-12-20', endDate: '2027-01-03', color: 'teal', emoji: '🏝️',
     unavailability: { from: '2026-12-24', through: '2027-01-02' },
   };
   assert.equal((await app.inject({ method: 'POST', url: api + '/events', headers,
     payload: { id: period, event: { ...vacation, unavailability: { ...vacation.unavailability, through: '2027-01-04' } } } })).statusCode, 400);
   assert.equal((await app.inject({ method: 'POST', url: api + '/events', headers,
-    payload: { id: period, event: vacation } })).statusCode, 201);
+    payload: { id: period, event: { ...vacation, intensity: 'soft' } } })).statusCode, 201);
   const read = await app.inject({ url: calendar, headers });
   assert.equal(read.statusCode, 200);
   assert.equal(read.json().entries.find((row: { id: string }) => row.id === id).startTime, '12:00');
   const savedPeriod = read.json().entries.find((row: { id: string }) => row.id === period);
   assert.deepEqual(savedPeriod.unavailability, vacation.unavailability);
   assert.equal(savedPeriod.emoji, vacation.emoji);
+  assert.equal(savedPeriod.color, 'teal');
+  assert.equal(savedPeriod.intensity, 'soft');
   const editedPeriod = await app.inject({ method: 'PUT', url: api + '/events/' + period, headers,
     payload: { version: 1, event: { ...vacation, unavailability: null, emoji: null } } });
   assert.equal(editedPeriod.statusCode, 200);
   assert.equal(editedPeriod.json().unavailability, null);
   assert.equal(editedPeriod.json().emoji, null);
+  assert.equal(editedPeriod.json().intensity, 'soft');
   assert.equal((await app.inject({ method: 'PUT', url: api + '/events/' + id, headers,
     payload: { version: 1, event: { ...entry, title: 'Изменено' } } })).json().version, 2);
   assert.equal((await app.inject({ method: 'DELETE', url: api + '/events/' + id, headers, payload: { version: 1 } })).statusCode, 409);
@@ -105,9 +109,9 @@ test('weekly series keep their marker, exceptions and historical hours across ru
   assert.equal(baseline.find((row: { date: string }) => row.date === '2027-03-04').series.emoji, '🏋️');
   const moved = await app.inject({ method: 'PUT', url: base + '/occurrences/2027-03-29', headers,
     payload: { version: 1, scope: 'single', event: { ...entry, date: '2027-04-08', startTime: '16:00', endTime: '17:00' },
-      marker: { color: 'blue', emoji: '🎾' } } });
+      marker: { color: 'blue', emoji: '🎾', intensity: 'strong' } } });
   assert.equal(moved.statusCode, 204, moved.body);
-  assert.ok((await entries('2027-03')).every((row: Entry) => row.series?.emoji === '🎾' && row.color === 'blue'));
+  assert.ok((await entries('2027-03')).every((row: Entry) => row.series?.emoji === '🎾' && row.color === 'blue' && row.intensity === 'strong'));
   assert.equal((await app.inject({ method: 'DELETE', url: base + '/occurrences/2027-03-18', headers,
     payload: { version: 2, scope: 'single' } })).statusCode, 204);
   const changed = await app.inject({ method: 'PUT', url: base + '/occurrences/2027-03-08', headers,
@@ -133,6 +137,7 @@ test('weekly series keep their marker, exceptions and historical hours across ru
   assert.equal(movedRow.startTime, '16:00');
   assert.equal(movedRow.series.emoji, '🌿');
   assert.equal(movedRow.color, 'green');
+  assert.equal(movedRow.intensity, 'strong');
   assert.equal((await app.inject({ method: 'DELETE', url: base + '/occurrences/2027-03-22', headers,
     payload: { version: 5, scope: 'following' } })).statusCode, 204);
   assert.equal((await entries('2027-04')).length, 0);

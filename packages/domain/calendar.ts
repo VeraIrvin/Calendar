@@ -2,8 +2,11 @@ import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 
 export const zone = 'Europe/Moscow';
-export const colors = ['violet', 'rose', 'green', 'blue', 'amber'] as const;
+export const colors = ['violet', 'rose', 'pink', 'orange', 'amber', 'green', 'teal', 'blue', 'indigo', 'gray'] as const;
 export type Color = typeof colors[number];
+export const intensities = ['soft', 'normal', 'strong'] as const;
+export type Intensity = typeof intensities[number];
+const intensityInput = z.enum(intensities);
 export const day = z.iso.date();
 const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 export const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
@@ -20,6 +23,7 @@ export const eventInput = z.object({
   endTime: time.optional(),
   unavailability: z.object({ from: day, through: day }).strict().nullish(),
   color: z.enum(colors),
+  intensity: intensityInput.optional(),
   emoji: emojiInput.nullish(),
   notes: z.string().trim().max(2000).optional(),
 }).strict().superRefine((entry, context) => {
@@ -44,7 +48,7 @@ export const weekdaysInput = z.array(z.number().int().min(1).max(7)).min(1).max(
   .refine(items => new Set(items).size === items.length);
 export const maxWeekInterval = 2_147_483_647;
 export const weekIntervalInput = z.number().int().min(1).max(maxWeekInterval);
-export const markerInput = z.object({ emoji: emojiInput.nullable(), color: z.enum(colors) }).strict();
+export const markerInput = z.object({ emoji: emojiInput.nullable(), color: z.enum(colors), intensity: intensityInput.optional() }).strict();
 export const timedInput = eventInput.refine(event => event.kind === 'timed' &&
   durationMinutes(event) > 0 && durationMinutes(event) <= 1440,
   'Событие в серии должно длиться не более суток.');

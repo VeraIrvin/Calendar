@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, RefObject } from 'react';
 import { Temporal } from '@js-temporal/polyfill';
 import { durationMinutes, monthGrid, visibleEnd } from '../../packages/domain/calendar.js';
@@ -34,14 +34,35 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
   const days = monthGrid(month);
   const weeks = Array.from({ length: days.length / 7 }, (_, index) => days.slice(index * 7, index * 7 + 7));
   const periods = placePeriods(entries);
-  const drag = useEventDrag(move);
   const touch = useRef<{ x: number; y: number } | null>(null);
   const grid = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<string | null>(null);
+  const drag = useEventDrag((entry, source, target) => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && grid.current?.contains(active)) active.blur();
+    move(entry, source, target);
+  });
   const [space, setSpace] = useState(initialSpace);
+
+  useEffect(() => {
+    function dismissFocus(event: PointerEvent) {
+      const node = grid.current;
+      if (!node || !(event.target instanceof Node) || node.contains(event.target)) return;
+      pendingFocus.current = null;
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && node.contains(active)) active.blur();
+    }
+    document.addEventListener('pointerdown', dismissFocus, true);
+    return () => document.removeEventListener('pointerdown', dismissFocus, true);
+  }, []);
 
   useLayoutEffect(() => {
     const node = grid.current;
     if (!node) return;
+    if (pendingFocus.current) {
+      node.querySelector<HTMLButtonElement>(`[data-calendar-day="${pendingFocus.current}"] .day-number`)?.focus({ preventScroll: true });
+      pendingFocus.current = null;
+    }
     function measure() {
       if (!node) return;
       const top = Math.ceil(node.getBoundingClientRect().top + window.scrollY);
@@ -71,18 +92,25 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
 
   const periodCapacity = Math.max(1, Math.floor((space.content - space.chip - space.overflow - space.gap) / space.period));
 
+  function chooseDay(date: Temporal.PlainDate) {
+    const key = date.toString();
+    if (key.slice(0, 7) !== month) pendingFocus.current = key;
+    grid.current?.querySelector<HTMLButtonElement>(`[data-calendar-day="${key}"] .day-number`)?.focus({ preventScroll: true });
+    choose(date);
+  }
+
   function eventButton(item: Entry, key: string, placement?: CSSProperties) {
     const dateAt = (x: number, y: number) => placement ? calendarDayAt(x, y) ?? key : key;
-    return <button key={item.id} className={placement ? `event-chip period-strip ${item.color}` : 'event-chip'}
+    return <button key={item.id} className={placement ? `event-chip period-strip ${item.color} intensity-${item.intensity ?? 'normal'}` : 'event-chip'}
       type="button" title={eventTooltip(item)} style={placement}
       onPointerDown={event => drag.start(event, item, dateAt(event.clientX, event.clientY))}
       onPointerMove={drag.track} onPointerUp={event => drag.finish(event, true)}
       onPointerCancel={drag.finish} onLostPointerCapture={drag.finish} onContextMenu={event => event.preventDefault()}
       onClick={event => {
         if (event.detail && drag.suppressedClick.current) return;
-        choose(Temporal.PlainDate.from(event.detail ? dateAt(event.clientX, event.clientY) : key));
+        chooseDay(Temporal.PlainDate.from(event.detail ? dateAt(event.clientX, event.clientY) : key));
       }}>
-      <EventMarker color={item.color} emoji={item.series?.emoji ?? item.emoji} />
+      <EventMarker color={item.color} emoji={item.series?.emoji ?? item.emoji} intensity={item.intensity} />
       <span className="chip-label">{item.kind === 'timed' && item.date === key &&
         <span className="chip-time">{item.startTime} </span>}{item.title}</span>
     </button>;
@@ -127,11 +155,11 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
             const unavailable = unavailableOn(items, key);
             const label = date.toLocaleString('ru-RU', { day: 'numeric', month: 'long' });
             return <div key={key} data-calendar-day={key} style={{ '--period-lanes': visibleLanes } as CSSProperties}
-              className={`day ${key.slice(0, 7) === month ? '' : ' outside'} ${key === selected ? ' selected' : ''}${drag.preview?.target === key ? ' drop-target' : ''}${unavailable ? ' unavailable' : ''}`}>
+              className={`day ${key.slice(0, 7) === month ? '' : ' outside'}${drag.preview?.target === key ? ' drop-target' : ''}${unavailable ? ' unavailable' : ''}`}>
               <button className={`day-number ${key === current ? 'current' : ''}`}
                 ref={key === selected ? selectedCell : undefined}
                 aria-label={`${label}, событий: ${items.length}${unavailable ? ', недоступна' : ''}`}
-                aria-pressed={key === selected} aria-current={key === current ? 'date' : undefined} onClick={() => choose(date)}>{date.day}</button>
+                aria-pressed={key === selected} aria-current={key === current ? 'date' : undefined} onClick={() => chooseDay(date)}>{date.day}</button>
               <div className="cell-entries">
                 {single.slice(0, visible).map(item => eventButton(item, key))}
                 {overflow > 0 && <span className="overflow-count">+{overflow}</span>}
@@ -150,7 +178,8 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
     </div>
     {drag.preview && <div className="drag-preview" aria-hidden="true"
       style={{ left: Math.max(6, Math.min(drag.preview.x + 12, window.innerWidth - 180)), top: drag.preview.y + 12 }}>
-      <EventMarker color={drag.preview.entry.color} emoji={drag.preview.entry.series?.emoji ?? drag.preview.entry.emoji} />
+      <EventMarker color={drag.preview.entry.color} emoji={drag.preview.entry.series?.emoji ?? drag.preview.entry.emoji}
+        intensity={drag.preview.entry.intensity} />
       <span className="chip-label">{drag.preview.entry.title}</span>
     </div>}
   </>;

@@ -2,22 +2,28 @@ import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { CalendarDays, Clock3, Repeat2, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
-import { colors, durationMinutes, endAfter, eventInput, maxWeekInterval, seriesInput, timedInput, weekIntervalInput } from '../../packages/domain/calendar.js';
-import type { Color, Entry, EventInput } from '../../packages/domain/calendar.js';
+import { colors, durationMinutes, endAfter, eventInput, intensities, maxWeekInterval, seriesInput, timedInput, weekIntervalInput } from '../../packages/domain/calendar.js';
+import type { Color, Entry, EventInput, Intensity } from '../../packages/domain/calendar.js';
 import { api, ApiError, description } from './api.js';
 import { Dialog } from './dialog.js';
 import { EmojiPicker } from './emoji-picker.js';
 
 export const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
-const colorNames: Record<Color, string> = { violet: 'Лавандовый', rose: 'Розовый', green: 'Зелёный', blue: 'Голубой', amber: 'Янтарный' };
+const colorNames: Record<Color, string> = {
+  violet: 'Лавандовый', rose: 'Розовый', pink: 'Малиновый', orange: 'Оранжевый', amber: 'Янтарный',
+  green: 'Зелёный', teal: 'Бирюзовый', blue: 'Голубой', indigo: 'Синий', gray: 'Серый',
+};
+const intensityNames: Record<Intensity, string> = { soft: 'Мягкая', normal: 'Средняя', strong: 'Яркая' };
 const lengths = [[30, '30 мин'], [60, '1 час'], [90, '1,5 часа'], [120, '2 часа'], [180, '3 часа']] as const;
 const hoursFormat = new Intl.NumberFormat('ru-RU', { useGrouping: false, maximumFractionDigits: 4 });
 const shortDate = (date: string) => Temporal.PlainDate.from(date).toLocaleString('ru-RU', { day: 'numeric', month: 'long' });
-type Display = { color: Color; emoji: string };
+type Display = { color: Color; emoji: string; intensity: Intensity };
 type Panel = 'dates' | 'time' | 'repeat' | 'marker' | 'emoji' | 'unavailable';
 
-export function EventMarker({ color, emoji }: { color: Color; emoji?: string | null }) {
-  return <span className={`event-marker ${color}`} aria-hidden="true">{emoji
+export function EventMarker({ color, emoji, intensity = 'normal' }: {
+  color: Color; emoji?: string | null; intensity?: Intensity;
+}) {
+  return <span className={`event-marker ${color} intensity-${intensity}`} aria-hidden="true">{emoji
     ? <span className="event-emoji">{emoji}</span> : <span className="event-square" />}</span>;
 }
 
@@ -28,12 +34,22 @@ function MarkerFields({ value, change, openEmoji = false }: {
   const pickerButton = useRef<HTMLButtonElement>(null);
   return <>
     <div className="form-options" role="group" aria-label="Цвет">
-      {colors.map(color => <button key={color} type="button" className="option marker-option"
+      {colors.map(color => <button key={color} type="button" className="option marker-option palette-color"
         aria-label={colorNames[color]} aria-pressed={value.color === color && !value.emoji}
-        onClick={() => { change({ color, emoji: '' }); setPicking(false); }}><EventMarker color={color} /></button>)}
+        onClick={() => { change({ ...value, color, emoji: '' }); setPicking(false); }}>
+        <EventMarker color={color} intensity={value.intensity} />
+      </button>)}
+    </div>
+    <div className="form-options" role="group" aria-label="Интенсивность цвета">
+      {intensities.map(intensity => <button key={intensity} type="button" className="option"
+        aria-pressed={value.intensity === intensity} onClick={() => change({ ...value, intensity })}>
+        <EventMarker color={value.color} intensity={intensity} />{intensityNames[intensity]}
+      </button>)}
+    </div>
+    <div className="form-options">
       <button className="option" type="button" ref={pickerButton} aria-expanded={picking}
         onClick={() => setPicking(!picking)}>
-        {value.emoji && <EventMarker color={value.color} emoji={value.emoji} />} Выбрать эмодзи
+        {value.emoji && <EventMarker {...value} />} Выбрать эмодзи
       </button>
     </div>
     {picking && <EmojiPicker value={value.emoji} onChoose={emoji => {
@@ -58,7 +74,9 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
   const [repeat, setRepeat] = useState(!!entry?.series);
   const [week, setWeek] = useState(() => entry?.series?.weekdays ?? [Temporal.PlainDate.from(selected).dayOfWeek]);
   const [weekInterval, setWeekInterval] = useState<number | ''>(entry?.series?.weekInterval ?? 1);
-  const [display, setDisplay] = useState<Display>({ color: entry?.color ?? 'violet', emoji: entry?.series?.emoji ?? entry?.emoji ?? '' });
+  const [display, setDisplay] = useState<Display>({
+    color: entry?.color ?? 'violet', emoji: entry?.series?.emoji ?? entry?.emoji ?? '', intensity: entry?.intensity ?? 'normal',
+  });
   const [unavailable, setUnavailable] = useState<EventInput['unavailability'] | 'full'>(() => {
     const range = entry?.unavailability;
     return range && range.from === entry.date && range.through === entry.endDate ? 'full' : range ?? null;
@@ -135,20 +153,20 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
       setPanel('repeat');
       return;
     }
+    const marker = { color: display.color, intensity: display.intensity, emoji: display.emoji || null };
     const candidate = eventInput.safeParse({
       title: shorthand?.[1] ?? title,
       kind: period ? 'period' : beginning ? 'timed' : 'note',
       date, endDate: period ? last : shownEnd?.endDate ?? date, color: display.color,
       startTime: beginning || undefined, endTime: shownEnd?.endTime, notes: entry?.notes, unavailability: unavailableRange,
-      emoji: repeat ? undefined : display.emoji || null,
+      emoji: repeat ? undefined : marker.emoji, intensity: repeat ? undefined : marker.intensity,
     });
     if (!candidate.success) {
       setError(candidate.error.issues.find(issue => issue.code === 'custom')?.message ?? 'Заполни название, дату и время.');
       return;
     }
     if (entry && series && occurrenceUrl) {
-      const marker = { color: display.color, emoji: display.emoji || null };
-      const markerChanged = marker.color !== entry.color || marker.emoji !== series.emoji;
+      const markerChanged = marker.color !== entry.color || marker.emoji !== series.emoji || marker.intensity !== (entry.intensity ?? 'normal');
       const scopeDate = scope === 'following' ? series.originalDate : entry.date;
       const scheduleChanged = candidate.data.title !== entry.title || date !== scopeDate ||
         beginning !== entry.startTime || minutes !== durationMinutes(entry) ||
@@ -167,7 +185,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
       }, date);
     } else if (repeat) {
       const recurring = seriesInput.safeParse({
-        event: candidate.data, weekdays: week, weekInterval, marker: { color: display.color, emoji: display.emoji || null },
+        event: candidate.data, weekdays: week, weekInterval, marker,
       });
       if (!recurring.success) { setError('Проверь время серии, дни недели и значок.'); return; }
       await request('/series', 'POST', { id, ...recurring.data }, date);

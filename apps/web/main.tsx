@@ -226,8 +226,10 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
             </div>
             <div className="day-actions">
               <MoscowClock setCurrent={setCurrent} />
-              <button className="icon mobile-close" aria-label="Закрыть день" onClick={() => {
-                setMobileDay(false); selectedCell.current?.focus();
+              <button className="icon mobile-close" aria-label="Закрыть день" onClick={event => {
+                setMobileDay(false);
+                if (event.detail === 0) selectedCell.current?.focus();
+                else selectedCell.current?.scrollIntoView({ block: 'nearest' });
               }}><X size={19} /></button>
             </div>
           </div>
@@ -235,7 +237,7 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
             : selectedEntries.length ? <ul className="agenda">{selectedEntries.map(item =>
               <li key={item.id}>
                 <div className="agenda-item">
-                  <EventMarker color={item.color} emoji={item.series?.emoji ?? item.emoji} />
+                  <EventMarker color={item.color} emoji={item.series?.emoji ?? item.emoji} intensity={item.intensity} />
                   <small>{clock(item)}</small><b>{item.title}</b>
                 </div>
                 <button className="icon agenda-edit" onClick={() => setEditor({ entry: item })}

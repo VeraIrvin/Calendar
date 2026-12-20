@@ -3,10 +3,10 @@ import type { PoolClient } from 'pg';
 import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 import { asInstant, day, durationMinutes, endAfter, markerInput, seriesInput, timedInput, weekdaysInput, weekIntervalInput } from '../../packages/domain/calendar.js';
-import type { Color, Entry, EventInput } from '../../packages/domain/calendar.js';
+import type { Color, Entry, EventInput, Intensity } from '../../packages/domain/calendar.js';
 import { pool, transaction } from './db.js';
 
-type Series = { id: string; version: number; color: Color; emoji: string | null };
+type Series = { id: string; version: number; color: Color; intensity: Intensity; emoji: string | null };
 type Schedule = { date: string; weekdays: number[]; weekInterval: number };
 type Rule = Series & Schedule & { until: string | null; time: string; minutes: number; title: string; notes: string };
 type Exception = Series & Pick<Schedule, 'weekdays' | 'weekInterval'> & {
@@ -29,7 +29,7 @@ const conflict = (reply: FastifyReply) => reply.code(409).send({ message: 'Се�
 
 function common(series: Series & Pick<Schedule, 'weekdays' | 'weekInterval'>, originalDate: string) {
   return {
-    id: `${series.id}:${originalDate}`, version: series.version, kind: 'timed' as const, color: series.color,
+    id: `${series.id}:${originalDate}`, version: series.version, kind: 'timed' as const, color: series.color, intensity: series.intensity,
     series: { id: series.id, originalDate, weekdays: series.weekdays, weekInterval: series.weekInterval, emoji: series.emoji },
   };
 }
@@ -50,7 +50,7 @@ export async function expandSeries(client: PoolClient, first: string, last: stri
       SELECT *, lead(starts_on) OVER (PARTITION BY series_id ORDER BY starts_on) AS next_on
       FROM planner_series_rule
     )
-    SELECT s.id, s.version, s.color, s.emoji,
+    SELECT s.id, s.version, s.color, s.intensity, s.emoji,
       to_char(r.starts_on, 'YYYY-MM-DD') AS date,
       to_char(least(s.stops_on, r.next_on), 'YYYY-MM-DD') AS until,
       r.weekdays, r.week_interval AS "weekInterval", left(r.starts_at::text, 5) AS time, r.minutes, r.title, r.notes
@@ -59,7 +59,7 @@ export async function expandSeries(client: PoolClient, first: string, last: stri
       AND (least(s.stops_on, r.next_on) IS NULL OR least(s.stops_on, r.next_on) > $1::date)
   `, [beginning.toString(), last]);
   const { rows: exceptions } = await client.query<Exception>(`
-    SELECT s.id, s.version, s.color, s.emoji, r.weekdays, r.week_interval AS "weekInterval", e.title, e.notes,
+    SELECT s.id, s.version, s.color, s.intensity, s.emoji, r.weekdays, r.week_interval AS "weekInterval", e.title, e.notes,
       to_char(e.original_on, 'YYYY-MM-DD') AS original,
       to_char(e.starts_on, 'YYYY-MM-DD') AS date,
       to_char(e.ends_on, 'YYYY-MM-DD') AS "endDate",
@@ -147,8 +147,8 @@ export async function registerSeries(calendar: FastifyInstance) {
     const created = await transaction(async client => {
       const { id: seriesId, event, weekdays, weekInterval, marker: display } = input.data;
       const { rowCount } = await client.query(
-        'INSERT INTO planner_series(id, color, emoji) VALUES ($1,$2,$3) ON CONFLICT (id) DO NOTHING',
-        [seriesId, display.color, display.emoji]);
+        "INSERT INTO planner_series(id, color, emoji, intensity) VALUES ($1,$2,$3,coalesce($4,'normal')) ON CONFLICT (id) DO NOTHING",
+        [seriesId, display.color, display.emoji, display.intensity ?? null]);
       if (rowCount) await insertRule(client, seriesId, { date: event.date, weekdays, weekInterval }, event);
       return rowCount;
     });
@@ -160,8 +160,8 @@ export async function registerSeries(calendar: FastifyInstance) {
     const input = marker.safeParse(request.body);
     if (!params.success || !input.success) return invalid(reply);
     const { rowCount } = await pool.query(`
-      UPDATE planner_series SET emoji=$3, color=$4, version=version+1 WHERE id=$1 AND version=$2
-    `, [params.data.id, input.data.version, input.data.emoji, input.data.color]);
+      UPDATE planner_series SET emoji=$3, color=$4, intensity=coalesce($5,intensity), version=version+1 WHERE id=$1 AND version=$2
+    `, [params.data.id, input.data.version, input.data.emoji, input.data.color, input.data.intensity ?? null]);
     return rowCount ? reply.code(204).send() : conflict(reply);
   });
 
@@ -187,8 +187,8 @@ export async function registerSeries(calendar: FastifyInstance) {
         await insertRule(client, seriesId, { date, weekdays: change.weekdays, weekInterval: change.weekInterval ?? rule.weekInterval }, change.event);
       }
       if (change.marker) {
-        await client.query('UPDATE planner_series SET color=$2, emoji=$3 WHERE id=$1',
-          [seriesId, change.marker.color, change.marker.emoji]);
+        await client.query('UPDATE planner_series SET color=$2, emoji=$3, intensity=coalesce($4,intensity) WHERE id=$1',
+          [seriesId, change.marker.color, change.marker.emoji, change.marker.intensity ?? null]);
       }
     });
     return updated ? reply.code(204).send() : conflict(reply);

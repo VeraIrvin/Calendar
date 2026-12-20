@@ -106,6 +106,15 @@ const migrations = [`
     );
 `, `
   ALTER TABLE planner_event ADD COLUMN emoji text;
+`, `
+  ALTER TABLE planner_event
+    DROP CONSTRAINT planner_event_color_check,
+    ADD CONSTRAINT planner_event_color_check CHECK (color IN ('violet', 'rose', 'pink', 'orange', 'amber', 'green', 'teal', 'blue', 'indigo', 'gray')),
+    ADD COLUMN intensity text NOT NULL DEFAULT 'normal' CHECK (intensity IN ('soft', 'normal', 'strong'));
+  ALTER TABLE planner_series
+    DROP CONSTRAINT planner_series_color_check,
+    ADD CONSTRAINT planner_series_color_check CHECK (color IN ('violet', 'rose', 'pink', 'orange', 'amber', 'green', 'teal', 'blue', 'indigo', 'gray')),
+    ADD COLUMN intensity text NOT NULL DEFAULT 'normal' CHECK (intensity IN ('soft', 'normal', 'strong'));
 `];
 
 export async function migrate() {
