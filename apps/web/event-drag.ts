@@ -9,8 +9,9 @@ type Gesture = {
 };
 type DragPreview = { entry: Entry; x: number; y: number; target?: string };
 
-function dayAt(x: number, y: number) {
-  return document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-calendar-day]')?.dataset.calendarDay;
+export function calendarDayAt(x: number, y: number) {
+  return document.elementsFromPoint(x, y).find((element): element is HTMLElement =>
+    element instanceof HTMLElement && element.dataset.calendarDay !== undefined)?.dataset.calendarDay;
 }
 
 export function useEventDrag(move: (entry: Entry, source: string, target: string) => void) {
@@ -28,7 +29,7 @@ export function useEventDrag(move: (entry: Entry, source: string, target: string
 
   function update(active: Gesture) {
     const { entry, x, y } = active;
-    const target = dayAt(x, y);
+    const target = calendarDayAt(x, y);
     setPreview(previous => previous?.x === x && previous.y === y && previous.target === target
       ? previous : { entry, x, y, target });
   }
@@ -80,7 +81,7 @@ export function useEventDrag(move: (entry: Entry, source: string, target: string
     clearGesture();
     setPreview(null);
     if (!drop || !active.active) return;
-    const destination = dayAt(event.clientX, event.clientY);
+    const destination = calendarDayAt(event.clientX, event.clientY);
     if (destination && destination !== active.source) move(active.entry, active.source, destination);
   }
 

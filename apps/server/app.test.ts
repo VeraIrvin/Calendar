@@ -5,6 +5,7 @@ import { hash } from '@node-rs/argon2';
 import { buildApp } from './app.js';
 import { migrate, pool } from './db.js';
 import { asInstant, monthGrid } from '../../packages/domain/calendar.js';
+import type { Entry } from '../../packages/domain/calendar.js';
 
 const origin = 'http://127.0.0.1:5173';
 const api = '/calendar/api/v1';
@@ -103,18 +104,23 @@ test('weekly series keep their marker, exceptions and historical hours across ru
   const baseline = await entries('2027-03');
   assert.equal(baseline.find((row: { date: string }) => row.date === '2027-03-04').series.emoji, '🏋️');
   const moved = await app.inject({ method: 'PUT', url: base + '/occurrences/2027-03-29', headers,
-    payload: { version: 1, scope: 'single', event: { ...entry, date: '2027-04-08', startTime: '16:00', endTime: '17:00' } } });
+    payload: { version: 1, scope: 'single', event: { ...entry, date: '2027-04-08', startTime: '16:00', endTime: '17:00' },
+      marker: { color: 'blue', emoji: '🎾' } } });
   assert.equal(moved.statusCode, 204, moved.body);
+  assert.ok((await entries('2027-03')).every((row: Entry) => row.series?.emoji === '🎾' && row.color === 'blue'));
   assert.equal((await app.inject({ method: 'DELETE', url: base + '/occurrences/2027-03-18', headers,
     payload: { version: 2, scope: 'single' } })).statusCode, 204);
   const changed = await app.inject({ method: 'PUT', url: base + '/occurrences/2027-03-08', headers,
-    payload: { version: 3, scope: 'following', weekdays: [1, 4, 5], event: { ...entry, date: '2027-03-08', startTime: '14:00', endTime: '15:00' } } });
+    payload: { version: 3, scope: 'following', weekdays: [1, 4, 5], event: { ...entry, date: '2027-03-08', startTime: '14:00', endTime: '15:00' },
+      marker: { color: 'amber', emoji: null } } });
   assert.equal(changed.statusCode, 204, changed.body);
   const march = await entries('2027-03');
   const on = (day: string) => march.find((row: { date: string }) => row.date === day);
   assert.equal(on('2027-03-01').startTime, '12:00');
   assert.equal(on('2027-03-08').startTime, '14:00');
   assert.equal(on('2027-03-12').startTime, '14:00');
+  assert.equal(on('2027-03-01').series.emoji, null);
+  assert.equal(on('2027-03-08').color, 'amber');
   assert.equal(on('2027-03-18'), undefined);
   assert.equal(on('2027-03-29'), undefined);
   assert.equal((await app.inject({ method: 'PATCH', url: base + '/marker', headers,

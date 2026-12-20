@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { CalendarDays, Clock3, Repeat2, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
-import { colors, durationMinutes, endAfter, eventInput, markerInput, maxWeekInterval, seriesInput, timedInput, weekIntervalInput } from '../../packages/domain/calendar.js';
+import { colors, durationMinutes, endAfter, eventInput, maxWeekInterval, seriesInput, timedInput, weekIntervalInput } from '../../packages/domain/calendar.js';
 import type { Color, Entry, EventInput } from '../../packages/domain/calendar.js';
 import { api, ApiError, description } from './api.js';
 import { Dialog } from './dialog.js';
@@ -44,43 +44,6 @@ function MarkerFields({ value, change, openEmoji = false }: {
   </>;
 }
 
-export function MarkerEditor({ entry, close, saved, unauthorized }: {
-  entry: Entry; close: () => void; saved: () => void; unauthorized: () => void;
-}) {
-  const [value, setValue] = useState<Display>({ color: entry.color, emoji: entry.series?.emoji ?? '' });
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const marker = markerInput.safeParse({ color: value.color, emoji: value.emoji.trim() || null });
-    if (!marker.success || !entry.series) {
-      setError('Выбери один эмодзи или цветной квадратик.');
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      await api('/series/' + entry.series.id + '/marker', 'PATCH', { ...marker.data, version: entry.version });
-      saved();
-    } catch (failure) {
-      if (failure instanceof ApiError && failure.status === 401) unauthorized();
-      else setError(description(failure));
-    } finally { setBusy(false); }
-  }
-  return <Dialog close={() => { if (!busy) close(); }}>
-    <div className="dialog-heading">
-      <h2 id="dialog-title">Значок серии</h2>
-      <button className="icon" aria-label="Закрыть" onClick={close} disabled={busy}><X size={20} /></button>
-    </div>
-    <form className="editor" onSubmit={submit}>
-      <p className="editor-series-name">{entry.title}</p>
-      <MarkerFields value={value} change={setValue} />
-      {error && <p className="error" role="alert">{error}</p>}
-      <div className="form-actions"><button className="primary" disabled={busy}>Сохранить</button></div>
-    </form>
-  </Dialog>;
-}
-
 export function Editor({ selected, entry, close, saved, unauthorized }: {
   selected: string; entry?: Entry; close: () => void; saved: (date: string) => void; unauthorized: () => void;
 }) {
@@ -95,7 +58,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
   const [repeat, setRepeat] = useState(!!entry?.series);
   const [week, setWeek] = useState(() => entry?.series?.weekdays ?? [Temporal.PlainDate.from(selected).dayOfWeek]);
   const [weekInterval, setWeekInterval] = useState<number | ''>(entry?.series?.weekInterval ?? 1);
-  const [display, setDisplay] = useState<Display>({ color: entry?.color ?? 'violet', emoji: entry?.emoji ?? '' });
+  const [display, setDisplay] = useState<Display>({ color: entry?.color ?? 'violet', emoji: entry?.series?.emoji ?? entry?.emoji ?? '' });
   const [unavailable, setUnavailable] = useState<EventInput['unavailability'] | 'full'>(() => {
     const range = entry?.unavailability;
     return range && range.from === entry.date && range.through === entry.endDate ? 'full' : range ?? null;
@@ -183,10 +146,24 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
       setError(candidate.error.issues.find(issue => issue.code === 'custom')?.message ?? 'Заполни название, дату и время.');
       return;
     }
-    if (entry && occurrenceUrl) {
-      if (!timedInput.safeParse(candidate.data).success) { setError('Укажи время и длительность до суток.'); return; }
+    if (entry && series && occurrenceUrl) {
+      const marker = { color: display.color, emoji: display.emoji || null };
+      const markerChanged = marker.color !== entry.color || marker.emoji !== series.emoji;
+      const scopeDate = scope === 'following' ? series.originalDate : entry.date;
+      const scheduleChanged = candidate.data.title !== entry.title || date !== scopeDate ||
+        beginning !== entry.startTime || minutes !== durationMinutes(entry) ||
+        (scope === 'following' && (weekInterval !== series.weekInterval || week.length !== series.weekdays.length ||
+          week.some(day => !series.weekdays.includes(day))));
+      if (!scheduleChanged && markerChanged) {
+        await request('/series/' + series.id + '/marker', 'PATCH', { ...marker, version: entry.version }, entry.date);
+        return;
+      }
+      const timed = timedInput.safeParse(candidate.data);
+      if (!timed.success) { setError('Укажи время и длительность до суток.'); return; }
       await request(occurrenceUrl, 'PUT', {
-        scope, version: entry.version, event: candidate.data, ...(scope === 'following' ? { weekdays: week, weekInterval } : {}),
+        scope, version: entry.version, event: timed.data,
+        ...(scope === 'following' ? { weekdays: week, weekInterval } : {}),
+        ...(markerChanged ? { marker } : {}),
       }, date);
     } else if (repeat) {
       const recurring = seriesInput.safeParse({
@@ -209,8 +186,12 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
       <div className="event-title-row">
         <input aria-label="Название" name="title" autoFocus placeholder="Например, встреча 12:00" required maxLength={120}
           value={title} onChange={event => setTitle(event.target.value)} />
-        {!series && <button className="option marker-option" type="button" aria-label="Цвет или значок"
-          aria-expanded={panel === 'marker' || panel === 'emoji'} onClick={() => toggle(panel === 'emoji' ? 'emoji' : 'marker')}><EventMarker {...display} /></button>}
+        <button className={series ? 'option marker-option series-marker-option' : 'option marker-option'}
+          type="button" aria-label="Цвет или значок" aria-describedby={series ? 'series-marker-scope' : undefined}
+          aria-expanded={panel === 'marker' || panel === 'emoji'} onClick={() => toggle(panel === 'emoji' ? 'emoji' : 'marker')}>
+          <EventMarker {...display} />
+          {series && <span id="series-marker-scope" className="series-marker-caption">Для всей серии</span>}
+        </button>
       </div>
       {series && <div className="segments" role="group" aria-label="Область изменения">
         <button type="button" aria-pressed={scope === 'single'} onClick={() => changeScope('single')}>Только это событие</button>
@@ -250,7 +231,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
       </div>}
       {panel === 'time' && !period && <div className="editor-panel">
         <div className="form-options" aria-label="Быстрое время">
-          {['12:00', '15:00', '18:00', '20:00'].map(value => <button key={value} className="option" type="button" aria-pressed={beginning === value}
+          {['10:00', '12:00', '13:00', '15:00', '18:00', '20:00'].map(value => <button key={value} className="option" type="button" aria-pressed={beginning === value}
             onClick={() => {
               if (shorthand) setTitle(shorthand[1]);
               setTime(value);

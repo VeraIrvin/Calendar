@@ -18,9 +18,10 @@ const occurrence = id.extend({ date: day });
 const scope = z.enum(['single', 'following']);
 const create = seriesInput.extend({ id: z.uuid() });
 const marker = markerInput.extend({ version });
+const occurrenceEdit = z.object({ version, event: timedInput, marker: markerInput.optional() }).strict();
 const edit = z.discriminatedUnion('scope', [
-  z.object({ version, scope: z.literal('single'), event: timedInput }).strict(),
-  z.object({ version, scope: z.literal('following'), event: timedInput, weekdays: weekdaysInput, weekInterval: weekIntervalInput.optional() }).strict(),
+  occurrenceEdit.extend({ scope: z.literal('single') }),
+  occurrenceEdit.extend({ scope: z.literal('following'), weekdays: weekdaysInput, weekInterval: weekIntervalInput.optional() }),
 ]);
 const remove = z.object({ version, scope }).strict();
 const invalid = (reply: FastifyReply) => reply.code(400).send({ message: 'Проверь данные серии и попробуй снова.' });
@@ -180,9 +181,15 @@ export async function registerSeries(calendar: FastifyInstance) {
     const change = input.data;
     if (change.scope === 'following' && change.event.date !== date) return invalid(reply);
     const updated = await mutateOccurrence(seriesId, date, change.version, async (client, rule) => {
-      if (change.scope === 'single') return writeException(client, seriesId, date, change.event);
-      await client.query('DELETE FROM planner_series_rule WHERE series_id=$1 AND starts_on > $2', [seriesId, date]);
-      await insertRule(client, seriesId, { date, weekdays: change.weekdays, weekInterval: change.weekInterval ?? rule.weekInterval }, change.event);
+      if (change.scope === 'single') await writeException(client, seriesId, date, change.event);
+      else {
+        await client.query('DELETE FROM planner_series_rule WHERE series_id=$1 AND starts_on > $2', [seriesId, date]);
+        await insertRule(client, seriesId, { date, weekdays: change.weekdays, weekInterval: change.weekInterval ?? rule.weekInterval }, change.event);
+      }
+      if (change.marker) {
+        await client.query('UPDATE planner_series SET color=$2, emoji=$3 WHERE id=$1',
+          [seriesId, change.marker.color, change.marker.emoji]);
+      }
     });
     return updated ? reply.code(204).send() : conflict(reply);
   });
