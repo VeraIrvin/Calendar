@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ChevronDown, ChevronLeft, ChevronRight, LogOut, Pencil, Plus, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Mountain, Pencil, Plus, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
 import { eventLabel, today } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
@@ -9,8 +9,9 @@ import { api, ApiError, description } from './api.js';
 import { Editor, EventMarker, weekdays } from './editor.js';
 import { MonthGrid, entriesForDay, unavailableOn } from './month-grid.js';
 import { MonthPicker } from './month-picker.js';
-import { Brand, cap, monthLabel, MoscowClock } from './calendar-header.js';
+import { Brand, cap, LogoutButton, monthLabel, MoscowClock } from './calendar-header.js';
 import { Dialog } from './dialog.js';
+import { Tracker } from './goals.js';
 import { Schedule } from './schedule.js';
 import './style.css';
 
@@ -172,10 +173,8 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
       <Brand />
       <div className="profile">
         <button className="primary new-event" onClick={() => setEditor({})}><Plus size={17} /> Новое событие</button>
-        <button className="icon logout" aria-label="Выйти" title="Выйти" onClick={async () => {
-          try { await api('/auth/logout', 'POST'); signedOut(); }
-          catch (failure) { setError(description(failure)); }
-        }}><LogOut size={17} /></button>
+        <a className="icon section-link" href="/tracker" aria-label="Трекер целей" title="Трекер целей"><Mountain size={17} /></a>
+        <LogoutButton signedOut={signedOut} onError={setError} />
       </div>
     </header>
     <main className="workspace" aria-label="Календарь">
@@ -253,7 +252,7 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
 
 }
 
-function App() {
+function App({ tracker }: { tracker: boolean }) {
   const [user, setUser] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState(false);
   const signOut = useRef(() => setUser(null)).current;
@@ -268,12 +267,14 @@ function App() {
       });
     return () => controller.abort();
   }, []);
-  if (error) return <main className="login"><div className="login-card"><Brand /><p role="alert">Календарь пока недоступен.</p>
+  if (error) return <main className="login"><div className="login-card"><Brand label={tracker ? 'Tracker' : 'Calendar'} /><p role="alert">{tracker ? 'Трекер пока недоступен.' : 'Календарь пока недоступен.'}</p>
     <button className="primary" onClick={() => window.location.reload()}>Повторить</button></div></main>;
-  if (user === undefined) return <main className="login"><p role="status">Открываем календарь…</p></main>;
+  if (user === undefined) return <main className="login"><p role="status">{tracker ? 'Открываем трекер…' : 'Открываем календарь…'}</p></main>;
   if (user === null) return <Login signedIn={setUser} />;
-  return <Calendar signedOut={signOut} />;
+  return tracker ? <Tracker signedOut={signOut} /> : <Calendar signedOut={signOut} />;
 }
 
 const guest = /^\/schedule\/?$/.test(window.location.pathname);
-createRoot(document.getElementById('root')!).render(<StrictMode>{guest ? <Schedule /> : <App />}</StrictMode>);
+const tracker = /^\/tracker\/?$/.test(window.location.pathname);
+if (tracker) document.title = 'Tracker';
+createRoot(document.getElementById('root')!).render(<StrictMode>{guest ? <Schedule /> : <App tracker={tracker} />}</StrictMode>);

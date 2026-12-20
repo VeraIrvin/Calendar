@@ -1,11 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { Temporal } from '@js-temporal/polyfill';
+import { LogOut } from 'lucide-react';
 import { zone } from '../../packages/domain/calendar.js';
+import { api, description } from './api.js';
 
 export const cap = (text: string) => text[0].toUpperCase() + text.slice(1);
 export const monthLabel = (date: Temporal.PlainDate) => cap(date.toLocaleString('ru-RU', { month: 'long', year: 'numeric' }).replace(/\s*г\.$/, ''));
-export function Brand() {
-  return <div className="brand"><span className="brand-icon" aria-hidden="true"><span className="air-symbol" /></span><span>Calendar</span></div>;
+export function Brand({ label = 'Calendar' }: { label?: 'Calendar' | 'Tracker' | 'Schedule' }) {
+  return <div className="brand"><span className="brand-icon" aria-hidden="true"><span className="air-symbol" /></span><span>{label}</span></div>;
+}
+
+export function LogoutButton({ signedOut, onError }: { signedOut: () => void; onError: (message: string) => void }) {
+  return <button className="icon logout" aria-label="Выйти" title="Выйти" onClick={async () => {
+    try { await api('/auth/logout', 'POST'); signedOut(); }
+    catch (failure) { onError(description(failure)); }
+  }}><LogOut size={17} /></button>;
 }
 
 export function MoscowClock({ setCurrent, offset = 0 }: { setCurrent: (date: Temporal.PlainDate) => void; offset?: number }) {

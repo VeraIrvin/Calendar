@@ -34,7 +34,7 @@ export function Schedule() {
   }, [currentMonth, refresh]);
 
   useEffect(() => {
-    document.title = 'Расписание · Calendar';
+    document.title = 'Schedule';
   }, []);
 
   useEffect(() => {
@@ -109,7 +109,7 @@ export function Schedule() {
 
   return <>
     <header className="site-bar">
-      <Brand />
+      <Brand label="Schedule" />
     </header>
     <main className="workspace schedule" aria-label="Гостевое расписание">
       {error && <p className="error schedule-message" role="alert">{error} <button className="text-button" onClick={refresh}>Повторить</button></p>}

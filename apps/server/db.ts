@@ -144,6 +144,76 @@ const migrations = [`
         ((starts_at IS NULL AND ends_at IS NULL AND ends_on = starts_on)
           OR (starts_at IS NOT NULL AND ends_at IS NOT NULL AND ends_at > starts_at AND ends_on >= starts_on)))
     );
+`, `
+  CREATE TABLE planner_goal (
+    id uuid PRIMARY KEY,
+    title text NOT NULL CHECK (char_length(btrim(title)) BETWEEN 1 AND 120),
+    kind text NOT NULL CHECK (kind IN ('habit', 'daily', 'entries')),
+    year smallint NOT NULL CHECK (year BETWEEN 1900 AND 9999),
+    starts_on date NOT NULL CHECK (extract(year FROM starts_on) = year),
+    color text NOT NULL CHECK (color IN ('violet', 'rose', 'pink', 'orange', 'amber', 'green', 'teal', 'blue', 'indigo', 'gray')),
+    emoji text,
+    unit text CHECK (char_length(btrim(unit)) BETWEEN 1 AND 24),
+    routine text CHECK (routine IN ('morning', 'evening')),
+    version integer NOT NULL DEFAULT 1,
+    CHECK ((kind = 'habit' AND unit IS NULL) OR (kind <> 'habit' AND routine IS NULL))
+  );
+  CREATE INDEX planner_goal_year_idx ON planner_goal(year, starts_on);
+  CREATE TABLE planner_goal_target (
+    goal_id uuid NOT NULL REFERENCES planner_goal ON DELETE CASCADE,
+    period text NOT NULL CHECK (period IN ('day', 'week', 'month', 'year')),
+    effective_on date NOT NULL,
+    amount numeric(14,2) CHECK (amount > 0),
+    PRIMARY KEY (goal_id, period, effective_on)
+  );
+`, `
+  ALTER TABLE planner_goal ADD UNIQUE (id, kind);
+  CREATE TABLE planner_goal_activity (
+    id uuid PRIMARY KEY,
+    goal_id uuid NOT NULL,
+    kind text NOT NULL,
+    recorded_on date NOT NULL,
+    status text,
+    amount numeric(14,2),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    version integer NOT NULL DEFAULT 1,
+    FOREIGN KEY (goal_id, kind) REFERENCES planner_goal(id, kind) ON DELETE CASCADE,
+    CHECK (
+      (kind = 'habit' AND status IS NOT NULL AND status IN ('done', 'skipped') AND amount IS NULL)
+      OR (kind IN ('daily', 'entries') AND status IS NULL AND amount IS NOT NULL AND amount >= 0)
+    )
+  );
+  CREATE UNIQUE INDEX planner_goal_activity_single_day_idx ON planner_goal_activity(goal_id, recorded_on) WHERE kind <> 'entries';
+  CREATE INDEX planner_goal_activity_dates_idx ON planner_goal_activity(goal_id, recorded_on);
+`, `
+  CREATE TABLE planner_goal_health_link (
+    goal_id uuid PRIMARY KEY,
+    kind text NOT NULL DEFAULT 'daily' CHECK (kind = 'daily'),
+    digest text UNIQUE NOT NULL,
+    last_sync timestamptz,
+    FOREIGN KEY (goal_id, kind) REFERENCES planner_goal(id, kind) ON DELETE CASCADE
+  );
+  CREATE TABLE planner_goal_health_step (
+    goal_id uuid NOT NULL REFERENCES planner_goal ON DELETE CASCADE,
+    recorded_on date NOT NULL,
+    steps integer NOT NULL CHECK (steps >= 0),
+    measured_at timestamptz NOT NULL,
+    PRIMARY KEY (goal_id, recorded_on)
+  );
+`, `
+  ALTER TABLE planner_goal ADD COLUMN stops_on date CHECK (stops_on > starts_on);
+`, `
+  ALTER TABLE planner_goal
+    DROP CONSTRAINT planner_goal_kind_check,
+    ADD CONSTRAINT planner_goal_kind_check CHECK (kind IN ('habit', 'daily', 'entries', 'emotion')),
+    ADD CONSTRAINT planner_goal_emotion_unit_check CHECK (kind <> 'emotion' OR unit IS NULL);
+`, `
+  ALTER TABLE planner_goal_activity
+    DROP CONSTRAINT planner_goal_activity_check,
+    ADD CONSTRAINT planner_goal_activity_check CHECK (
+      (kind = 'habit' AND status IS NOT NULL AND status IN ('done', 'skipped') AND amount IS NULL)
+      OR (kind IN ('daily', 'entries') AND status IS NULL AND amount IS NOT NULL AND (kind = 'entries' OR amount >= 0))
+    );
 `];
 
 export async function migrate() {

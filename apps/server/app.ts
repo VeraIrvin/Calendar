@@ -13,6 +13,8 @@ import type { Entry, EventInput } from '../../packages/domain/calendar.js';
 import { projectSchedule } from '../../packages/domain/schedule.js';
 import { pool, transaction } from './db.js';
 import { expandSeries, registerSeries } from './series.js';
+import { registerGoals } from './goals.js';
+import { healthEndpoint, registerHealthIngest } from './health-steps.js';
 
 const prefix = '/calendar/api/v1';
 const cookieName = 'planner_session';
@@ -114,7 +116,8 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
     api.addHook('onRequest', async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
       if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) &&
-          (!request.headers.origin || !allowedOrigins.has(request.headers.origin))) {
+          !allowedOrigins.has(request.headers.origin ?? '') &&
+          !(request.method === 'POST' && request.routeOptions.url === prefix + healthEndpoint)) {
         return reply.code(403).send({ message: 'Запрос с неизвестного адреса.' });
       }
     });
@@ -171,6 +174,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
       return { month: selected, months, serverTime: serverTime.toString(), days: projectSchedule(first, entries) };
     });
 
+    await registerHealthIngest(api);
     await api.register(async calendar => {
       calendar.addHook('preHandler', async (request, reply) => {
         if (!await session(request)) return reply.code(401).send({ message: 'Войди, чтобы открыть календарь.' });
@@ -222,6 +226,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
         return deleted.rowCount ? reply.code(204).send() : conflict(reply);
       });
       await registerSeries(calendar);
+      await registerGoals(calendar);
     });
   }, { prefix });
 
@@ -229,6 +234,9 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
     await app.register(files, { root: resolve('dist/web'), prefix: '/calendar/', index: false });
     app.get('/calendar', (_request, reply) => reply.redirect('/calendar/'));
     app.get('/calendar/', (_request, reply) => reply.header('Cache-Control', 'no-cache').sendFile('index.html'));
+    app.get('/tracker/', (_request, reply) => reply.redirect('/tracker'));
+    app.get('/tracker', (_request, reply) =>
+      reply.header('Cache-Control', 'no-cache').header('X-Robots-Tag', 'noindex').sendFile('index.html'));
     app.get('/schedule/', (_request, reply) => reply.redirect('/schedule'));
     app.get('/schedule', (_request, reply) =>
       reply.header('Cache-Control', 'no-cache').header('X-Robots-Tag', 'noindex').sendFile('index.html'));

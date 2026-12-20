@@ -5,10 +5,10 @@ export default defineConfig({
   root: 'apps/web',
   base: '/calendar/',
   plugins: [react(), {
-    name: 'schedule-dev-route',
+    name: 'planner-dev-routes',
     configureServer(server) {
       server.middlewares.use((request, _response, next) => {
-        if (/^\/schedule\/?(?:\?|$)/.test(request.url ?? '')) request.url = '/calendar/';
+        if (/^\/(?:schedule|tracker)\/?(?:\?|$)/.test(request.url ?? '')) request.url = '/calendar/';
         next();
       });
     },

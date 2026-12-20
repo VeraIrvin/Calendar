@@ -9,7 +9,7 @@ import { Dialog } from './dialog.js';
 import { EmojiPicker } from './emoji-picker.js';
 
 export const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
-const colorNames: Record<Color, string> = {
+export const colorNames: Record<Color, string> = {
   violet: 'Лавандовый', rose: 'Розовый', pink: 'Малиновый', orange: 'Оранжевый', amber: 'Янтарный',
   green: 'Зелёный', teal: 'Бирюзовый', blue: 'Голубой', indigo: 'Синий', gray: 'Серый',
 };

@@ -32,6 +32,7 @@ h1 { font-size: clamp(24px, 4vw, 39px); letter-spacing: -.055em; line-height: 1.
 .secondary, .icon, .month-title, .text-button { color: inherit; background: transparent; }
 .secondary { padding: 0 10px; min-height: 36px; border: 1px solid var(--line); }
 .icon { width: 36px; height: 36px; padding: 0; flex: none; }
+.section-link { text-decoration: none; border: 1px solid var(--line); }
 .secondary:hover, .icon:hover, .month-title:hover, .option:hover { background: var(--soft); }
 .month-title { padding: 5px 0; font-size: inherit; letter-spacing: inherit; text-align: left; }
 .month-title svg { color: var(--muted); flex: none; }
@@ -115,6 +116,38 @@ h1 { font-size: clamp(24px, 4vw, 39px); letter-spacing: -.055em; line-height: 1.
 .agenda-item { flex: 1; min-width: 0; display: grid; grid-template-columns: 19px 98px minmax(0,1fr); align-items: center; gap: 8px; padding: 10px 3px; overflow-wrap: anywhere; }
 .text-button:hover { background: var(--soft); }
 .agenda-item small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.tracker-workspace .page-header { flex-wrap: wrap; }
+.tracker-workspace .page-header .navigation { margin-left: auto; }
+.tracker-workspace .tracker-heading { padding-bottom: 0; }
+.tracker-day-stage { --tracker-scene-height: clamp(280px, 38vw, 460px); min-height: var(--tracker-scene-height); position: relative; }
+.tracker-month-nav { display: flex; justify-content: space-between; align-items: center; position: absolute; z-index: 4; inset: 0 0 auto; height: var(--tracker-scene-height); pointer-events: none; }
+.tracker-month-nav .nav { width: 42px; height: 42px; pointer-events: auto; background: #fffffff0; }
+.tracker-month-nav .nav:hover { background: var(--soft); }
+.tracker-month-nav .nav:disabled, .day-picker button:disabled { opacity: .35; cursor: default; }
+.day-picker { padding: 0 19px 19px; }
+.day-picker-navigation { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 9px; }
+.day-picker-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; text-align: center; }
+.day-picker-grid > span { padding-block: 5px; color: var(--muted); font-size: 12px; }
+.day-picker-grid .option { min-height: 35px; padding: 0; font-variant-numeric: tabular-nums; }
+.day-picker-grid .outside { color: var(--muted); }
+.day-picker-grid [aria-current=date] { text-decoration: underline; text-underline-offset: 3px; }
+.day-picker-grid [aria-pressed=true] { background: var(--ink); color: white; }
+.health-setup p { overflow-wrap: anywhere; }
+.goal-history span { color: var(--muted); }
+.activity-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin: 0; }
+.activity-totals > div { background: var(--soft); padding: 8px; overflow-wrap: anywhere; }
+.activity-totals dt, .activity-history p { color: var(--muted); font-size: 13px; }
+.activity-totals dd { margin: 3px 0 0; font-size: 14px; font-weight: 620; }
+.activity-history h3 { margin: 0 0 6px; font-size: 15px; }
+.activity-history ul { list-style: none; padding: 0; margin: 0; }
+.activity-history li { border-top: 1px solid var(--line); }
+.activity-history button { width: 100%; justify-content: space-between; white-space: normal; text-align: left; }
+.activity-history button[aria-pressed=true] { background: var(--soft); }
+.goal-title-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 6px; }
+.goal-title-row .marker-option { min-height: 42px; }
+.goal-history summary { cursor: pointer; font-size: 14px; font-weight: 620; }
+.goal-history ul { list-style: none; padding: 0; margin: 6px 0 0; }
+.goal-history li { border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; padding-block: 6px; font-size: 13px; overflow-wrap: anywhere; }
 .error { color: #9c274c; font-size: 14px; }
 .calendar-error { padding: 12px; }
 .text-button { padding: 7px 8px; }
@@ -225,7 +258,8 @@ input[type=date], input[type=time] { min-width: 0; }
   .schedule-full { font-size: 9px; }
 }
 @media (max-width: 360px) {
-  .site-bar .brand { font-size: 18px; }
+  .site-bar .brand { gap: 4px; font-size: 16px; }
+  .profile .icon { width: 32px; }
   .page-header h1 { font-size: clamp(18px, 5.7vw, 20px); }
   .new-event svg { display: none; }
   .primary.new-event { font-size: 12px; padding-inline: 5px; }

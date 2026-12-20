@@ -1,0 +1,184 @@
+.money-block {
+  --mint: #079d78;
+  --money-ink: #172826;
+  --money-muted: #607270;
+  width: min(calc(100% - 108px), 1150px);
+  margin: 0 auto 32px;
+  color: var(--money-ink);
+}
+
+.money-goal-picker { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; font-weight: 650; }
+.money-goal-picker select { width: auto; max-width: min(250px, 85%); min-height: 34px; font-size: 14px; }
+
+.money-mountain {
+  position: relative;
+  height: var(--tracker-scene-height);
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 22px;
+  background: #a7cbe3 url('/savings-mountain.webp') center / 100% 100% no-repeat;
+}
+.money-trail { position: absolute; inset: 0; width: 100%; height: 100%; }
+.money-mountain-badge {
+  position: absolute; z-index: 3; top: clamp(12px, 3vw, 26px); left: clamp(12px, 3.2vw, 32px);
+  display: flex; align-items: center; gap: 6px; padding: 8px 13px; border-radius: 30px;
+  background: #f7fcffe8; color: #172b3c; font-size: clamp(12px, 1.65vw, 17px); font-weight: 700;
+}
+.money-summit { position: absolute; top: calc(18% - clamp(17px, 2.8vw, 26px) - 6px); right: calc(8% + 9px); font-weight: 750; color: #243f58; }
+.money-stop { position: absolute; z-index: 2; width: 0; height: 0; }
+.money-stop-pin { position: absolute; width: 12px; height: 12px; transform: translate(-50%, -50%); border: 2px solid var(--flag); border-radius: 50%; background: #fff; }
+.money-flag { position: absolute; bottom: 4px; left: -1px; width: 2px; height: clamp(15px, 2.8vw, 26px); background: #455c73; }
+.money-flag::after { content: ''; position: absolute; left: 1px; top: 0; width: clamp(12px, 2vw, 23px); height: clamp(7px, 1.2vw, 12px); background: var(--flag); clip-path: polygon(0 0, 100% 40%, 0 100%); }
+.money-stop-label {
+  position: absolute; left: 0; transform: translateX(-50%); padding: 4px 8px; border-radius: 25px;
+  background: #f8fcffec; color: #1c344b; white-space: nowrap; font-size: clamp(10px, 1.25vw, 14px); font-weight: 650;
+}
+.money-stop-above .money-stop-label { bottom: clamp(28px, 3.4vw, 38px); }
+.money-stop-below .money-stop-label { top: 10px; }
+.money-stop[data-current] .money-stop-label { background: #fff; box-shadow: 0 0 0 2px var(--flag); }
+.money-stop[data-current] .money-stop-pin { box-shadow: 0 0 0 3px #ffffff77; }
+.money-hiker {
+  position: absolute; z-index: 2; width: 17px; height: 33px; transform: translate(-50%, -96%);
+  filter: drop-shadow(0 1px 1px #253d5b55); pointer-events: none;
+}
+.money-hiker i { position: absolute; top: 0; left: 5px; width: 10px; height: 10px; border-top: 4px solid #6758b3; border-radius: 50%; background: #ffcc9b; }
+.money-hiker b { position: absolute; left: 5px; top: 9px; width: 9px; height: 13px; border-radius: 4px; background: #ec6c64; transform: rotate(12deg); }
+.money-hiker b::before { content: ''; position: absolute; left: -4px; width: 5px; height: 11px; border-radius: 2px; background: #f5ce66; }
+.money-hiker em::before, .money-hiker em::after { content: ''; position: absolute; left: 7px; top: 20px; width: 3px; height: 12px; border-radius: 2px; background: #253c50; transform: rotate(26deg); transform-origin: top; }
+.money-hiker em::after { transform: rotate(-32deg); }
+
+.money-cards { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); gap: 16px; margin-top: 16px; }
+.money-card {
+  min-width: 0; padding: clamp(14px, 2.5vw, 24px); border: 1px solid #dde7e5; border-radius: 22px;
+  background: #fff; box-shadow: 0 7px 25px #3e697610;
+}
+.money-card h2 { font: 600 clamp(21px, 2.4vw, 29px)/1.08 Georgia, serif; letter-spacing: -.025em; }
+.money-jar-card { display: flex; flex-direction: column; gap: 13px; }
+.money-card-heading { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 10px; }
+.money-card-heading p { margin-top: 3px; color: var(--money-muted); font-size: 13px; }
+.money-card-icon { display: grid; place-items: center; width: 39px; height: 39px; border: 0; padding: 0; border-radius: 12px; background: #e1f4ec; color: #149477; }
+.money-card-icon:hover, .money-card-icon[aria-expanded=true] { background: #cceee0; color: #087c61; }
+.money-jar-percent { color: #087c61; font-size: clamp(15px, 2vw, 21px); font-variant-numeric: tabular-nums; }
+.money-jar-display {
+  display: grid; place-items: center; flex: 1; min-height: 246px; padding: 26px 8px 12px;
+  border-radius: 18px; background: linear-gradient(180deg, #f8fcfb 0%, #e2f5ee 100%);
+}
+.money-jar { position: relative; width: clamp(137px, 20vw, 176px); height: 204px; }
+.money-deposit { position: absolute; z-index: 4; inset: 0; pointer-events: none; }
+.money-drop-coin {
+  display: grid; place-items: center; width: 26px; height: 26px; position: absolute;
+  left: calc(50% - 13px); top: 0; border-radius: 50%;
+  border: 2px solid #e6b747; background: #ffdb77; box-shadow: inset 0 0 0 2px #ffe69f; color: #906821; font-weight: 750;
+  animation: money-coin-drop 640ms var(--drop-delay) both;
+}
+@keyframes money-coin-drop {
+  0% { opacity: 0; transform: translate(0, -26px) rotate(25deg) scale(.8); }
+  14% { opacity: 1; }
+  44% { transform: translate(0, 29px) rotate(-22deg); }
+  76% { opacity: .8; transform: translate(var(--drift), 168px) rotate(25deg) scale(.82, .46); }
+  87% { transform: translate(var(--drift), 155px) rotate(0) scale(.82, .6); }
+  100% { opacity: 0; transform: translate(var(--drift), 175px) rotate(-10deg) scale(.8, .36); }
+}
+.money-jar-lid { position: absolute; z-index: 2; inset: 7px 5px auto; height: 24px; border-radius: 8px; background: linear-gradient(#64c9ad 0 24%, #36a98a 25% 100%); box-shadow: 0 2px 3px #237b5830; }
+.money-jar-glass {
+  position: absolute; inset: 25px 0 0; overflow: hidden; border: 3px solid #b6d2cf;
+  border-radius: 22% 22% 23% 23% / 25% 25% 20% 20%; background: #ffffff9e; box-shadow: inset 0 0 0 4px #f6fefd9e;
+}
+.money-jar-liquid {
+  position: absolute; bottom: 0; left: 0; right: 0; height: var(--jar-fill);
+  background: linear-gradient(165deg, #43cda1, #079f77);
+  transition: height .65s cubic-bezier(.18,.75,.3,1) .14s; box-shadow: inset 0 4px #91e6c6;
+}
+.money-liquid-ripple {
+  position: absolute; inset: -4px -12% auto; height: 11px; border-radius: 48% 57%;
+  background: #a4f0d7b8; animation: money-liquid-sway 720ms 135ms both;
+}
+@keyframes money-liquid-sway {
+  0%, 100% { opacity: 0; transform: translateX(-7%) scaleY(.5); }
+  24% { opacity: 1; transform: translateX(5%) rotate(-3deg) scaleY(1.1); }
+  58% { opacity: .75; transform: translateX(-3%) rotate(2deg) scaleY(.65); }
+}
+.money-funded {
+  position: absolute; z-index: 5; top: 35%; left: 50%; transform: translateX(-50%) rotate(-13deg);
+  padding: 5px 8px; border: 2px dashed #179279; border-radius: 5px; background: #e4faf1;
+  color: #087c61; font-size: 11px; font-weight: 750; letter-spacing: .045em; text-transform: uppercase; white-space: nowrap;
+}
+.money-funded-pop { animation: money-stamp 440ms 530ms both; }
+@keyframes money-stamp {
+  0% { opacity: 0; transform: translateX(-50%) rotate(-18deg) scale(1.4); }
+  57% { opacity: 1; transform: translateX(-50%) rotate(-12deg) scale(.91); }
+  78% { transform: translateX(-50%) rotate(-14deg) scale(1.05); }
+  100% { transform: translateX(-50%) rotate(-13deg); }
+}
+.money-confetti { position: absolute; left: 50%; top: 60%; }
+.money-confetti i {
+  position: absolute; width: 6px; height: 8px; border-radius: 2px; background: var(--burst-color);
+  animation: money-confetti-burst 810ms 470ms both;
+}
+.money-confetti i:nth-child(3n) { width: 6px; height: 6px; border-radius: 50%; }
+@keyframes money-confetti-burst {
+  0% { opacity: 0; transform: scale(.2); }
+  18% { opacity: 1; }
+  78% { opacity: .8; }
+  100% { opacity: 0; transform: translate(var(--burst-x), var(--burst-y)) rotate(var(--spin)) scale(.6); }
+}
+.money-jar-glint { position: absolute; left: 10px; top: 19%; bottom: 12%; width: 6px; border-radius: 10px; background: #e3fff1ad; }
+.money-jar-label {
+  display: grid; gap: 2px; place-content: center; text-align: center; position: absolute; z-index: 1;
+  max-width: 87%; min-width: 68%; left: 50%; top: 49%; transform: translate(-50%, -50%) rotate(-3deg);
+  border-radius: 7px; padding: 7px 8px; background: #f5fffbe8; box-shadow: 0 2px 9px #0e685513;
+}
+.money-jar-label strong { font-size: 15px; color: #14332d; }
+.money-jar-label span { font-size: 11px; color: #526e64; }
+.money-jar-coins { position: absolute; inset: auto 9% 3px; display: flex; flex-wrap: wrap-reverse; justify-content: center; align-content: end; gap: 0 3px; }
+.money-jar-coins i { width: 26px; height: 9px; border-radius: 50%; background: #f4cb60; border: 1px solid #d6aa3b; transform: rotate(-8deg); box-shadow: inset 0 1px #fce092; }
+.money-jar-coins i:nth-child(even) { transform: translateY(3px) rotate(9deg); }
+.money-bar { height: 7px; overflow: hidden; border-radius: 20px; background: #e7ecec; }
+.money-bar > span { display: block; width: var(--jar-fill); height: 100%; border-radius: inherit; background: var(--mint); transition: width .35s ease; }
+.money-jar-progress { height: 8px; }
+.money-jar-progress > span { transition: width .65s cubic-bezier(.18,.75,.3,1) .14s; }
+.money-jar-caption { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; color: var(--money-muted); font-size: 13px; }
+.money-jar-caption strong { color: var(--money-ink); }
+.money-quick-add { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.money-quick-add button {
+  position: relative; min-width: 0; min-height: 40px; padding: 4px 2px; border: 1px solid #d3e6df; border-radius: 23px;
+  background: #fff; color: var(--money-ink); font-size: clamp(12px, 1.35vw, 15px); font-weight: 650; white-space: nowrap;
+}
+.money-quick-add button:hover { background: #eff9f5; }
+.money-quick-add button:last-child { background: #078465; border-color: #078465; color: white; }
+.money-quick-add button:last-child:hover { background: #066e54; }
+.money-quick-add button:disabled { opacity: .48; cursor: default; }
+.money-quick-withdraw[hidden] { display: none; }
+.money-quick-withdraw button:last-child { background: #fff; border-color: #d3e6df; color: var(--money-ink); }
+.money-quick-withdraw button:last-child:hover { background: #eff9f5; }
+.money-button-ring {
+  position: absolute; pointer-events: none; inset: -2px; border: 2px solid #39bba3; border-radius: inherit;
+  animation: money-button-ripple 460ms ease-out both;
+}
+@keyframes money-button-ripple {
+  from { opacity: .8; transform: scale(.9); }
+  to { opacity: 0; transform: scale(1.12, 1.31); }
+}
+.money-month-card { display: flex; flex-direction: column; gap: 11px; }
+.money-months { display: grid; grid-template-rows: repeat(12, minmax(25px, auto)); flex: 1; gap: 4px; list-style: none; padding: 0; margin: 0; }
+.money-months li { display: grid; align-content: center; gap: 4px; padding: 3px 6px; border-radius: 5px; }
+.money-months li[data-current] { background: #e9f7f1; }
+.money-months li > div:first-child { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 650; }
+.money-months small { color: var(--money-muted); font-size: 11px; font-weight: 550; white-space: nowrap; }
+.money-months .money-bar { height: 5px; }
+.money-block > .error { margin-top: 10px; }
+
+@media (max-width: 680px) {
+  .money-block { width: calc(100% - 22px); }
+  .money-mountain { border-radius: 14px; }
+  .money-stop-label { padding-inline: 4px; }
+  .money-stop[data-month="01"] .money-stop-label { left: 3px; top: 14px; }
+  .money-stop[data-month="10"] .money-stop-label { left: -26px; }
+  .money-stop[data-month="12"] .money-stop-label { left: -6px; }
+  .money-cards { grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .money-jar-liquid, .money-bar > span { transition: none; }
+  .money-deposit, .money-liquid-ripple, .money-button-ring { display: none; }
+  .money-funded-pop { animation: none; }
+}

@@ -7,6 +7,8 @@ import { buildApp } from './app.js';
 import { migrate, pool } from './db.js';
 import { asInstant, monthGrid } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
+import { moneyProgress } from '../../packages/domain/goals.js';
+import type { Goal } from '../../packages/domain/goals.js';
 
 const origin = 'http://127.0.0.1:5173';
 const api = '/calendar/api/v1';
@@ -17,6 +19,19 @@ test('month starts on Monday and timestamps are interpreted in Moscow', () => {
   assert.equal(dates[0].toString(), '2026-12-28');
   assert.equal(dates.at(-1)?.toString(), '2027-01-31');
   assert.equal(asInstant('2027-01-01', '00:30'), '2026-12-31T21:30:00Z');
+});
+
+test('a savings goal that starts in December still has twelve monthly norms on the mountain', () => {
+  const date = '2026-12-20';
+  const goal: Goal = {
+    id: randomUUID(), title: 'Накопления', kind: 'entries', year: 2026, version: 1, startsOn: date, stopsOn: null,
+    color: 'green', emoji: null, unit: '₽', routine: null,
+    targets: [{ period: 'month', from: date, amount: '85000' }],
+  };
+  const progress = moneyProgress(goal, [{ id: goal.id, date, amount: '19400.00', done: false }], 2026, date);
+  assert.equal(progress.target, 1020000);
+  assert.equal(progress.amount, 19400);
+  assert.deepEqual(progress.months[11], { month: '2026-12', amount: 19400, target: 85000 });
 });
 
 test('owner can create, edit and delete events with protected and versioned writes', async t => {
@@ -368,4 +383,270 @@ test('guest schedule exposes only intervals for the two Moscow months', async t 
   time = Temporal.Instant.from('2027-12-31T21:00:00Z');
   assert.equal((await get('?month=2027-12')).statusCode, 404);
   assert.deepEqual((await get()).json().months, ['2028-01', '2028-02']);
+});
+
+test('owner can edit custom goals and change a target without losing earlier norms', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const app = await buildApp({ origin });
+  const id = randomUUID();
+  const habitId = randomUUID();
+  const emotionId = randomUUID();
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_goal WHERE id IN ($1,$2,$3)', [id, habitId, emotionId]);
+    await app.close();
+  });
+  const route = api + '/goals';
+  assert.equal((await app.inject({ url: route + '?year=2027' })).statusCode, 401);
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  assert.equal(login.statusCode, 200);
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const goal = { title: 'Погашение займа', kind: 'entries', startsOn: '2027-01-03', color: 'green',
+    emoji: '💰', unit: '₽', routine: null };
+  const target = { period: 'month', from: '2027-01-03', amount: '85000' };
+  const habit = { ...goal, title: 'Французские слова', kind: 'habit', unit: null, routine: 'morning', emoji: null };
+  const create = (payload: object) => app.inject({ method: 'POST', url: route, headers, payload });
+  const update = (payload: object) => app.inject({ method: 'PUT', url: route + '/' + id, headers, payload });
+  assert.equal((await create({ id, year: 2028, goal })).statusCode, 400);
+  assert.equal((await create({ id, year: 2027, goal, target: { ...target, amount: '0' } })).statusCode, 400);
+  const initial = await create({ id, year: 2027, goal, target });
+  assert.equal(initial.statusCode, 201, initial.body);
+  assert.equal((await create({ id, year: 2027, goal, target })).statusCode, 200);
+  const createdHabit = await create({ id: habitId, year: 2027, goal: habit });
+  assert.equal(createdHabit.statusCode, 201, createdHabit.body);
+  assert.deepEqual(createdHabit.json().targets, []);
+  const emotion = { ...habit, title: 'Настроение', kind: 'emotion', routine: null };
+  const createdEmotion = await create({ id: emotionId, year: 2027, goal: emotion });
+  assert.equal(createdEmotion.statusCode, 201, createdEmotion.body);
+  assert.equal(createdEmotion.json().kind, 'emotion');
+  const renamed = { ...goal, title: 'Кредит' };
+  const changed = await update({ version: 1, goal: renamed, target: { ...target, from: '2027-03-01', amount: '96000.25' } });
+  assert.equal(changed.statusCode, 200, changed.body);
+  assert.equal(changed.json().title, 'Кредит');
+  assert.deepEqual(changed.json().targets, [
+    { ...target, amount: '85000.00' },
+    { ...target, from: '2027-03-01', amount: '96000.25' },
+  ]);
+  assert.equal((await update({ version: 1, goal })).statusCode, 409);
+  assert.equal((await update({ version: 2, goal: { ...renamed, startsOn: '2027-02-01' } })).statusCode, 400);
+  assert.equal((await update({ version: 2, goal: renamed, target: { ...target, from: '2027-06-01', amount: null } })).statusCode, 200);
+  const { goals } = (await app.inject({ url: route + '?year=2027', headers })).json();
+  const saved = goals.find((item: { id: string }) => item.id === id);
+  assert.deepEqual(saved.targets.at(-1), { ...target, from: '2027-06-01', amount: null });
+  assert.equal(saved.targets.length, 3);
+  assert.equal(saved.version, 3);
+  const other = (await app.inject({ url: route + '?year=2028', headers })).json();
+  assert.ok(other.goals.some((item: { id: string }) => item.id === id));
+  assert.ok(other.goals.some((item: { id: string }) => item.id === habitId));
+});
+
+test('goal activity records habits, one daily value and separate contributions', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const app = await buildApp({ origin });
+  const ids = { habit: randomUUID(), daily: randomUUID(), entries: randomUUID() };
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_goal WHERE id = ANY($1::uuid[])', [Object.values(ids)]);
+    await app.close();
+  });
+  const goals = api + '/goals';
+  const base = (kind: keyof typeof ids) => goals + '/' + ids[kind] + '/activity';
+  assert.equal((await app.inject({ url: base('daily') + '?month=2027-01' })).statusCode, 401);
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  assert.equal(login.statusCode, 200);
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const profile = { title: 'Учёт', kind: 'habit', startsOn: '2027-01-03', color: 'green',
+    emoji: null, unit: null, routine: null };
+  for (const kind of ['habit', 'daily', 'entries'] as const) {
+    const created = await app.inject({ method: 'POST', url: goals, headers, payload: { id: ids[kind], year: 2027, goal: { ...profile, kind } } });
+    assert.equal(created.statusCode, 201, created.body);
+  }
+  const add = (kind: keyof typeof ids, activity: object, id = randomUUID()) =>
+    app.inject({ method: 'POST', url: base(kind), headers, payload: { id, activity } });
+  const edit = (kind: keyof typeof ids, id: string, version: number, activity: object) =>
+    app.inject({ method: 'PUT', url: base(kind) + '/' + id, headers, payload: { version, activity } });
+  const remove = (kind: keyof typeof ids, id: string, version: number) =>
+    app.inject({ method: 'DELETE', url: base(kind) + '/' + id, headers, payload: { version } });
+  async function read(kind: keyof typeof ids, month = '2027-01') {
+    const response = await app.inject({ url: base(kind) + '?month=' + month, headers });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json();
+  }
+
+  const habit = { kind: 'habit', date: '2027-01-04', status: 'done' };
+  const mark = randomUUID();
+  assert.equal((await add('habit', { ...habit, date: '2027-01-02' })).statusCode, 400);
+  assert.equal((await add('habit', habit, mark)).statusCode, 201);
+  assert.equal((await add('habit', habit, mark)).statusCode, 200);
+  assert.equal((await add('habit', habit)).statusCode, 409);
+  assert.deepEqual((await read('habit')).month, { amount: null, done: 1, skipped: 0 });
+  const changedHabit = await edit('habit', mark, 1, { ...habit, status: 'skipped' });
+  assert.equal(changedHabit.statusCode, 204, changedHabit.body);
+  assert.deepEqual((await read('habit')).year, { amount: null, done: 0, skipped: 1 });
+  assert.equal((await remove('habit', mark, 2)).statusCode, 204);
+  assert.deepEqual((await read('habit')).records, []);
+
+  const daily = { kind: 'daily', date: '2027-01-04', amount: '8000' };
+  const total = randomUUID();
+  assert.equal((await add('daily', habit)).statusCode, 400);
+  assert.equal((await add('daily', daily, total)).statusCode, 201);
+  assert.equal((await edit('daily', total, 1, { ...daily, amount: '9400' })).statusCode, 204);
+  assert.equal((await edit('daily', total, 1, daily)).statusCode, 409);
+  assert.equal((await read('daily')).month.amount, '9400.00');
+  assert.equal((await add('daily', { ...daily, date: '2027-02-01', amount: '0' })).statusCode, 201);
+  assert.equal((await add('daily', { ...daily, date: '2027-02-02', amount: '-100' })).statusCode, 400);
+  assert.equal((await read('daily', '2027-02')).month.amount, '0.00');
+  assert.equal((await read('daily', '2027-02')).year.amount, '9400.00');
+  const changeType = await app.inject({ method: 'PUT', url: goals + '/' + ids.daily, headers, payload: { version: 1, goal: profile } });
+  assert.equal(changeType.statusCode, 400);
+
+  const entry = { kind: 'entries', date: '2027-01-04', amount: '5000.25' };
+  const first = randomUUID();
+  const second = randomUUID();
+  assert.equal((await add('entries', entry, first)).statusCode, 201);
+  assert.equal((await add('entries', { ...entry, amount: '10000.10' }, second)).statusCode, 201);
+  assert.equal((await add('entries', { ...entry, date: '2027-02-02', amount: '65000' })).statusCode, 201);
+  const january = await read('entries');
+  assert.equal(january.records.length, 2);
+  assert.equal(january.month.amount, '15000.35');
+  assert.equal(january.year.amount, '80000.35');
+  assert.equal((await remove('daily', first, 1)).statusCode, 409);
+  assert.equal((await edit('entries', second, 1, { ...entry, amount: '8000' })).statusCode, 204);
+  assert.equal((await remove('entries', first, 1)).statusCode, 204);
+  assert.equal((await read('entries')).month.amount, '8000.00');
+  assert.equal((await add('entries', { ...entry, amount: '-1000' })).statusCode, 201);
+  assert.equal((await read('entries')).month.amount, '7000.00');
+  assert.equal((await read('entries')).year.amount, '72000.00');
+});
+
+test('Apple Health imports only authorized daily step totals and preserves manual corrections', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const app = await buildApp({ origin });
+  const goalId = randomUUID();
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_goal WHERE id=$1', [goalId]);
+    await app.close();
+  });
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  assert.equal(login.statusCode, 200);
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const goal = { title: 'Steps', kind: 'daily', startsOn: '2027-01-03', color: 'blue', emoji: null, unit: 'шаги', routine: null };
+  const added = await app.inject({ method: 'POST', url: api + '/goals', headers, payload: { id: goalId, year: 2027, goal } });
+  assert.equal(added.statusCode, 201);
+  const settings = api + '/goals/' + goalId + '/apple-health';
+  const setup = await app.inject({ method: 'POST', url: settings, headers, payload: {} });
+  assert.equal(setup.statusCode, 201, setup.body);
+  const { endpoint, token } = setup.json();
+  const upload = (payload: object, key = token) => app.inject({ method: 'POST', url: endpoint,
+    headers: key ? { authorization: 'Bearer ' + key } : {}, payload });
+  const day = { date: '2027-01-09', steps: 8000, measuredAt: '2027-01-09T15:00:00Z' };
+  // Keep the measurements ordered independently of the day on which CI runs.
+  const measuredAt = '2020-01-09T15:00:00Z';
+  const initial = { ...day, measuredAt };
+  assert.equal((await upload({ days: [initial] }, '')).statusCode, 401);
+  assert.equal((await upload({ days: [initial] }, 'a'.repeat(43))).statusCode, 401);
+  assert.equal((await upload({ days: [initial, initial] })).statusCode, 400);
+  const imported = await upload({ days: [initial] });
+  assert.equal(imported.statusCode, 200, imported.body);
+  assert.equal(imported.json().processed, 1);
+  const later = { ...initial, steps: 7900, measuredAt: '2020-01-09T16:00:00Z' };
+  assert.equal((await upload({ days: [later] })).json().processed, 1);
+  assert.equal((await upload({ days: [initial] })).json().processed, 0);
+  async function read() {
+    const response = await app.inject({ url: api + '/goals?year=2027&date=2027-01-09', headers });
+    assert.equal(response.statusCode, 200);
+    return response.json().goals.find((item: { id: string }) => item.id === goalId);
+  }
+  assert.equal((await read()).steps, 7900);
+  const exportBody = { data: { metrics: [{ name: 'step_count', units: 'count', data: [
+    { date: '2027-01-09 00:00:00 +0300', qty: 8800 },
+  ] }] } };
+  const exported = await upload(exportBody);
+  assert.equal(exported.statusCode, 200, exported.body);
+  assert.equal((await read()).steps, 8800);
+  const manual = await app.inject({ method: 'POST', url: api + '/goals/' + goalId + '/activity', headers,
+    payload: { id: randomUUID(), activity: { kind: 'daily', date: day.date, amount: '9100' } } });
+  assert.equal(manual.statusCode, 201);
+  assert.equal((await read()).steps, 9100);
+  assert.equal((await app.inject({ method: 'DELETE', url: settings, headers })).statusCode, 204);
+  assert.equal((await upload(exportBody)).statusCode, 401);
+  assert.equal((await read()).steps, 9100);
+});
+
+test('monthly tracker carries goals across years, isolates the mountain totals and counts unchecked past days', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const app = await buildApp({ origin });
+  const habitId = randomUUID();
+  const creditId = randomUUID();
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_goal WHERE id IN ($1,$2)', [habitId, creditId]);
+    await app.close();
+  });
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  assert.equal(login.statusCode, 200);
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const route = api + '/goals';
+  const habit = { title: 'Практика', kind: 'habit', startsOn: '2024-12-30', color: 'green', emoji: null, unit: null, routine: null };
+  const credit = { ...habit, title: 'Кредит', kind: 'entries', unit: '₽' };
+  for (const [id, goal] of [[habitId, habit], [creditId, credit]] as const) {
+    const response = await app.inject({ method: 'POST', url: route, headers, payload: { id, year: 2024, goal } });
+    assert.equal(response.statusCode, 201, response.body);
+  }
+  const target = await app.inject({ method: 'PUT', url: route + '/' + creditId, headers,
+    payload: { version: 1, goal: credit, target: { period: 'year', from: '2025-01-01', amount: '100000' } } });
+  assert.equal(target.statusCode, 200, target.body);
+  for (const [id, activity] of [
+    [creditId, { kind: 'entries', date: '2024-12-31', amount: '6000.01' }],
+    [creditId, { kind: 'entries', date: '2025-01-03', amount: '12500.25' }],
+    [creditId, { kind: 'entries', date: '2025-02-02', amount: '2500.50' }],
+    [habitId, { kind: 'habit', date: '2025-01-02', status: 'done' }],
+  ] as const) {
+    const response = await app.inject({ method: 'POST', url: route + '/' + id + '/activity', headers, payload: { id: randomUUID(), activity } });
+    assert.equal(response.statusCode, 201, response.body);
+  }
+  async function read(month: string) {
+    const response = await app.inject({ url: route + '?month=' + month + '&date=' + month + '-02', headers });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json();
+  }
+  const december = await read('2024-12');
+  assert.equal(december.annual.find((row: { id: string }) => row.id === creditId).amount, 6000.01);
+  const january = await read('2025-01');
+  const januaryHabit = january.goals.find((row: { id: string }) => row.id === habitId);
+  assert.equal(januaryHabit.dayActivity.status, 'done');
+  assert.deepEqual(januaryHabit.progress, { amount: null, dates: ['2025-01-02'], done: 1, skipped: 30 });
+  assert.equal(january.goals.find((row: { id: string }) => row.id === creditId).progress.amount, 12500.25);
+  const february = await read('2025-02');
+  assert.equal(february.annual.find((row: { id: string }) => row.id === creditId).amount, 15000.75);
+  assert.equal(february.annual.find((row: { id: string }) => row.id === creditId).target, 100000);
+  const monthlyTarget = await app.inject({ method: 'PUT', url: route + '/' + creditId, headers,
+    payload: { version: 2, goal: credit, target: { period: 'month', from: '2025-01-03', amount: '85000' } } });
+  assert.equal(monthlyTarget.statusCode, 200, monthlyTarget.body);
+  const savings = (await read('2025-02')).money.find((row: { id: string }) => row.id === creditId);
+  assert.equal(savings.months.length, 12);
+  assert.deepEqual(savings.months.slice(0, 3), [
+    { month: '2025-01', amount: 12500.25, target: 85000 },
+    { month: '2025-02', amount: 2500.50, target: 85000 },
+    { month: '2025-03', amount: 0, target: 85000 },
+  ]);
+  assert.equal(savings.amount, 15000.75);
+  assert.equal(savings.target, 1020000);
+  const monthFacts = await app.inject({ url: route + '/' + creditId + '/activity?month=2025-01', headers });
+  assert.equal(monthFacts.json().year.amount, '15000.75');
+  const stop = await app.inject({ method: 'PATCH', url: route + '/' + habitId + '/tracking', headers,
+    payload: { version: 1, stopsOn: '2025-01-04' } });
+  assert.equal(stop.statusCode, 204, stop.body);
+  const stopped = await read('2025-02');
+  assert.equal(stopped.goals.some((row: { id: string }) => row.id === habitId), false);
+  const historical = stopped.annual.find((row: { id: string }) => row.id === habitId);
+  assert.deepEqual([historical.done, historical.skipped], [1, 2]);
+  const afterStop = await app.inject({ method: 'POST', url: route + '/' + habitId + '/activity', headers,
+    payload: { id: randomUUID(), activity: { kind: 'habit', date: '2025-01-04', status: 'done' } } });
+  assert.equal(afterStop.statusCode, 400);
 });
