@@ -54,19 +54,22 @@ export const maxWeekInterval = 2_147_483_647;
 export const weekIntervalInput = z.number().int().min(1).max(maxWeekInterval);
 export const recurrenceInput = z.object({
   weekdays: weekdaysInput.optional(), weekInterval: weekIntervalInput.optional(), monthDays: monthDaysInput.optional(),
+  weekendToFriday: z.boolean().optional(),
 }).strict().refine(value =>
-  value.monthDays ? !value.weekdays && value.weekInterval === undefined : !!value.weekdays,
+  value.monthDays ? !value.weekdays && value.weekInterval === undefined : !!value.weekdays && !value.weekendToFriday,
   'Выбери дни недели или числа месяца.');
 export const markerInput = z.object({ emoji: emojiInput.nullable(), color: z.enum(colors), intensity: intensityInput.optional() }).strict();
-export const timedInput = eventInput.refine(event => event.kind === 'timed' &&
-  durationMinutes(event) > 0 && durationMinutes(event) <= 1440,
+export const seriesEventInput = eventInput.refine(event => event.kind === 'note'
+  ? (event.endDate ?? event.date) === event.date && !event.startTime && !event.endTime
+  : event.kind === 'timed' && durationMinutes(event) > 0 && durationMinutes(event) <= 1440,
   'Событие в серии должно длиться не более суток.');
-export const seriesInput = recurrenceInput.safeExtend({ event: timedInput, marker: markerInput })
+export const seriesInput = recurrenceInput.safeExtend({ event: seriesEventInput, marker: markerInput })
   .refine(series => !!(series.event.title || series.marker.emoji), nameOrEmojiMessage);
 export type SeriesInput = z.infer<typeof seriesInput>;
 export type Entry = Omit<EventInput, 'endDate'> & {
   id: string; version: number; endDate: string;
-  series?: { id: string; originalDate: string; weekdays: number[]; weekInterval: number; monthDays?: number[]; emoji: string | null };
+  series?: { id: string; originalDate: string; weekdays: number[]; weekInterval: number; monthDays?: number[];
+    weekendToFriday?: boolean; emoji: string | null };
 };
 export const eventLabel = (entry: Entry) => entry.title || entry.series?.emoji || entry.emoji || 'Событие';
 export const today = () => Temporal.Now.plainDateISO(zone);

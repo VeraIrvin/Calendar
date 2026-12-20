@@ -2,6 +2,7 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
+import { Temporal } from '@js-temporal/polyfill';
 import { buildApp } from './app.js';
 import { migrate, pool } from './db.js';
 import { asInstant, monthGrid } from '../../packages/domain/calendar.js';
@@ -249,4 +250,122 @@ test('monthly series use selected dates, skip missing dates and support unnamed 
   assert.deepEqual(updatedMarch[1].series?.monthDays, [5, 20, 31]);
   assert.equal(updatedMarch[2].series?.monthDays, undefined);
   assert.deepEqual((await entries('2027-04')).map(item => item.date), ['2027-04-07', '2027-04-14', '2027-04-21', '2027-04-28']);
+});
+
+test('monthly emoji notes move Saturday and Sunday to the preceding Friday', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const app = await buildApp({ origin });
+  const id = randomUUID();
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_series WHERE id=$1', [id]);
+    await app.close();
+  });
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  assert.equal(login.statusCode, 200);
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const event = { title: '', kind: 'note', date: '2026-12-05', color: 'green' };
+  const created = await app.inject({ method: 'POST', url: api + '/series', headers,
+    payload: { id, event, marker: { color: 'green', emoji: '💰' }, monthDays: [5, 20], weekendToFriday: true } });
+  assert.equal(created.statusCode, 201, created.body);
+
+  async function entries(month: string) {
+    const response = await app.inject({ url: api + '/months/' + month, headers });
+    assert.equal(response.statusCode, 200);
+    return (response.json().entries as Entry[]).filter(item => item.series?.id === id && item.date.startsWith(month));
+  }
+  const december = await entries('2026-12');
+  assert.deepEqual(december.map(item => [item.series?.originalDate, item.date]), [
+    ['2026-12-05', '2026-12-04'], ['2026-12-20', '2026-12-18'],
+  ]);
+  assert.ok(december.every(item => item.kind === 'note' && item.endDate === item.date &&
+    !item.title && !item.startTime && !item.endTime && item.series?.emoji === '💰' && item.series.weekendToFriday));
+  assert.deepEqual((await entries('2027-01')).map(item => item.date), ['2027-01-05', '2027-01-20']);
+
+  const moved = await app.inject({ method: 'PUT', url: api + '/series/' + id + '/occurrences/2026-12-05', headers,
+    payload: { scope: 'single', version: 1, event: { ...event, date: '2026-12-07' } } });
+  assert.equal(moved.statusCode, 204, moved.body);
+  const deleted = await app.inject({ method: 'DELETE', url: api + '/series/' + id + '/occurrences/2026-12-20', headers,
+    payload: { scope: 'single', version: 2 } });
+  assert.equal(deleted.statusCode, 204, deleted.body);
+  assert.deepEqual((await entries('2026-12')).map(item => item.date), ['2026-12-07']);
+  assert.deepEqual((await entries('2027-01')).map(item => item.date), ['2027-01-05', '2027-01-20']);
+});
+
+test('guest schedule exposes only intervals for the two Moscow months', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  let time = Temporal.Instant.from('2027-12-31T20:59:59Z');
+  const app = await buildApp({ origin, now: () => time });
+  const eventIds: string[] = [];
+  const seriesId = randomUUID();
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_event WHERE id = ANY($1::uuid[])', [eventIds]);
+    await pool.query('DELETE FROM planner_series WHERE id=$1', [seriesId]);
+    await app.close();
+  });
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  assert.equal(login.statusCode, 200);
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const display = { title: 'private-title', color: 'blue', emoji: '💰', notes: 'private-note' };
+  for (const event of [
+    { kind: 'timed', date: '2027-12-30', startTime: '10:00', endTime: '19:00' },
+    { kind: 'timed', date: '2027-12-30', startTime: '18:45', endTime: '22:30' },
+    { kind: 'timed', date: '2027-12-30', startTime: '22:30', endTime: '23:30' },
+    { kind: 'timed', date: '2027-12-31', endDate: '2028-01-01', startTime: '23:00', endTime: '01:00' },
+    { kind: 'period', date: '2027-12-29', endDate: '2028-01-02', unavailability: { from: '2028-01-02', through: '2028-01-02' } },
+    { kind: 'timed', date: '2028-01-02', startTime: '11:00', endTime: '12:00' },
+  ]) {
+    const id = randomUUID();
+    eventIds.push(id);
+    const created = await app.inject({ method: 'POST', url: api + '/events', headers, payload: { id, event: { ...display, ...event } } });
+    assert.equal(created.statusCode, 201, created.body);
+  }
+  const event = { title: 'private-series', color: 'blue', kind: 'timed', date: '2028-01-05', startTime: '12:00', endTime: '13:00' };
+  const created = await app.inject({ method: 'POST', url: api + '/series', headers,
+    payload: { id: seriesId, event, monthDays: [5, 20], marker: { color: 'blue', emoji: '💰' } } });
+  assert.equal(created.statusCode, 201, created.body);
+  const moved = await app.inject({ method: 'PUT', url: api + '/series/' + seriesId + '/occurrences/2028-01-05', headers,
+    payload: { event: { ...event, date: '2028-01-07' }, scope: 'single', version: 1 } });
+  assert.equal(moved.statusCode, 204, moved.body);
+  const canceled = await app.inject({ method: 'DELETE', url: api + '/series/' + seriesId + '/occurrences/2028-01-20', headers,
+    payload: { scope: 'single', version: 2 } });
+  assert.equal(canceled.statusCode, 204, canceled.body);
+
+  const route = api + '/public/schedule';
+  const get = (query = '') => app.inject({ url: route + query });
+  const decemberResponse = await get();
+  assert.equal(decemberResponse.statusCode, 200, decemberResponse.body);
+  assert.equal(decemberResponse.headers['cache-control'], 'no-store');
+  assert.doesNotMatch(decemberResponse.body, /private-|💰/u);
+  const december = decemberResponse.json();
+  assert.deepEqual(Object.keys(december).sort(), ['days', 'month', 'months', 'serverTime']);
+  assert.equal(december.serverTime, '2027-12-31T20:59:59Z');
+  assert.equal(december.month, '2027-12');
+  assert.deepEqual(december.months, ['2027-12', '2028-01']);
+  assert.deepEqual(december.days.slice(-3), [
+    { date: '2027-12-29', allDay: false, intervals: [] },
+    { date: '2027-12-30', allDay: false, intervals: [{ start: '10:00', end: '22:30' }, { start: '22:30', end: '23:30' }] },
+    { date: '2027-12-31', allDay: false, intervals: [{ start: '23:00', end: '24:00' }] },
+  ]);
+  const januaryResponse = await get('?month=2028-01');
+  assert.equal(januaryResponse.statusCode, 200, januaryResponse.body);
+  assert.doesNotMatch(januaryResponse.body, /private-|💰/u);
+  const january = januaryResponse.json();
+  assert.deepEqual(january.days.slice(0, 2), [
+    { date: '2028-01-01', allDay: false, intervals: [{ start: '00:00', end: '01:00' }] },
+    { date: '2028-01-02', allDay: true, intervals: [] },
+  ]);
+  assert.deepEqual(january.days[4].intervals, []);
+  assert.deepEqual(january.days[6].intervals, [{ start: '12:00', end: '13:00' }]);
+  assert.deepEqual(january.days[19].intervals, []);
+  assert.equal((await get('?month=2028-02')).statusCode, 404);
+  assert.equal((await get('?month=2028-13')).statusCode, 400);
+  assert.equal((await app.inject({ url: api + '/months/2028-01' })).statusCode, 401);
+
+  time = Temporal.Instant.from('2027-12-31T21:00:00Z');
+  assert.equal((await get('?month=2027-12')).statusCode, 404);
+  assert.deepEqual((await get()).json().months, ['2028-01', '2028-02']);
 });

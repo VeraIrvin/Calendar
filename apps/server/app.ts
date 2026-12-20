@@ -6,9 +6,11 @@ import files from '@fastify/static';
 import { verify } from '@node-rs/argon2';
 import { createHash, randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
+import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
-import { asInstant, month, monthGrid, oneOffInput } from '../../packages/domain/calendar.js';
+import { asInstant, month, monthGrid, oneOffInput, zone } from '../../packages/domain/calendar.js';
 import type { Entry, EventInput } from '../../packages/domain/calendar.js';
+import { projectSchedule } from '../../packages/domain/schedule.js';
 import { pool, transaction } from './db.js';
 import { expandSeries, registerSeries } from './series.js';
 
@@ -33,6 +35,33 @@ const columns = `id, version, title, kind, color, emoji, intensity, notes,
     'from', to_char(unavailable_from, 'YYYY-MM-DD'), 'through', to_char(unavailable_through, 'YYYY-MM-DD')
   ) END AS unavailability`;
 
+const publicScheduleResponse = {
+  type: 'object',
+  properties: {
+    month: { type: 'string' },
+    months: { type: 'array', items: { type: 'string' } },
+    serverTime: { type: 'string' },
+    days: { type: 'array', items: { type: 'object', properties: {
+      date: { type: 'string' },
+      allDay: { type: 'boolean' },
+      intervals: { type: 'array', items: { type: 'object', properties: {
+        start: { type: 'string' }, end: { type: 'string' },
+      } } },
+    } } },
+  },
+};
+
+async function calendarEntries(first: string, last: string): Promise<Entry[]> {
+  return transaction(async client => {
+    await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const { rows } = await client.query<Entry>(`
+      SELECT ${columns} FROM planner_event
+      WHERE daterange(starts_on, ends_on, '[]') && daterange($1::date, $2::date, '[]')
+    `, [first, last]);
+    return [...rows, ...await expandSeries(client, first, last)];
+  });
+}
+
 function values(entry: EventInput) {
   const end = entry.kind === 'note' ? entry.date : entry.endDate ?? entry.date;
   return [
@@ -51,8 +80,8 @@ const invalid = (reply: FastifyReply, message = 'Проверь данные и 
 const conflict = (reply: FastifyReply) =>
   reply.code(409).send({ message: 'Запись уже изменилась. Открой её заново.' });
 
-export async function buildApp({ origin, originAliases = [], web = false, log = false }: {
-  origin: string; originAliases?: string[]; web?: boolean; log?: boolean;
+export async function buildApp({ origin, originAliases = [], web = false, log = false, now = Temporal.Now.instant }: {
+  origin: string; originAliases?: string[]; web?: boolean; log?: boolean; now?: () => Temporal.Instant;
 }) {
   const app = Fastify({ logger: log, bodyLimit: 16_384 });
   const allowedOrigins = new Set([origin, ...originAliases]);
@@ -124,6 +153,24 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
       return reply.clearCookie(cookieName, sessionCookie).code(204).send();
     });
 
+    api.get('/public/schedule', { schema: { response: {
+      200: publicScheduleResponse,
+      404: { type: 'object', properties: { message: { type: 'string' } } },
+    } } }, async (request, reply) => {
+      reply.header('X-Robots-Tag', 'noindex');
+      const query = z.object({ month: month.optional() }).strict().safeParse(request.query);
+      if (!query.success) return invalid(reply, 'Выбери месяц расписания.');
+      const serverTime = now();
+      const current = serverTime.toZonedDateTimeISO(zone).toPlainDate().toPlainYearMonth();
+      const months = [current.toString(), current.add({ months: 1 }).toString()];
+      const selected = query.data.month ?? months[0];
+      if (!months.includes(selected)) return reply.code(404).send({ message: 'Доступны текущий и следующий месяцы.' });
+      const first = Temporal.PlainDate.from(selected + '-01');
+      const last = first.with({ day: first.daysInMonth });
+      const entries = await calendarEntries(first.toString(), last.toString());
+      return { month: selected, months, serverTime: serverTime.toString(), days: projectSchedule(first, entries) };
+    });
+
     await api.register(async calendar => {
       calendar.addHook('preHandler', async (request, reply) => {
         if (!await session(request)) return reply.code(401).send({ message: 'Войди, чтобы открыть календарь.' });
@@ -134,18 +181,11 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
         const dates = monthGrid(input.data.month);
         const first = dates[0].toString();
         const last = dates.at(-1)!.toString();
-        return transaction(async client => {
-          await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-          const { rows } = await client.query<Entry>(`
-            SELECT ${columns} FROM planner_event
-            WHERE daterange(starts_on, ends_on, '[]') && daterange($1::date, $2::date, '[]')
-          `, [first, last]);
-          const entries = [...rows, ...await expandSeries(client, first, last)];
-          entries.sort((a, b) => a.date.localeCompare(b.date) ||
-            (a.startTime ?? '').localeCompare(b.startTime ?? '') || a.title.localeCompare(b.title, 'ru') ||
-            a.id.localeCompare(b.id));
-          return { entries };
-        });
+        const entries = await calendarEntries(first, last);
+        entries.sort((a, b) => a.date.localeCompare(b.date) ||
+          (a.startTime ?? '').localeCompare(b.startTime ?? '') || a.title.localeCompare(b.title, 'ru') ||
+          a.id.localeCompare(b.id));
+        return { entries };
       });
       calendar.post('/events', async (request, reply) => {
         const input = createEntry.safeParse(request.body);
@@ -189,6 +229,9 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
     await app.register(files, { root: resolve('dist/web'), prefix: '/calendar/', index: false });
     app.get('/calendar', (_request, reply) => reply.redirect('/calendar/'));
     app.get('/calendar/', (_request, reply) => reply.header('Cache-Control', 'no-cache').sendFile('index.html'));
+    app.get('/schedule/', (_request, reply) => reply.redirect('/schedule'));
+    app.get('/schedule', (_request, reply) =>
+      reply.header('Cache-Control', 'no-cache').header('X-Robots-Tag', 'noindex').sendFile('index.html'));
   }
   return app;
 }

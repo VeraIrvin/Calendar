@@ -3,50 +3,19 @@ import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChevronDown, ChevronLeft, ChevronRight, LogOut, Pencil, Plus, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
-import { eventLabel, today, zone } from '../../packages/domain/calendar.js';
+import { eventLabel, today } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
 import { api, ApiError, description } from './api.js';
 import { Editor, EventMarker, weekdays } from './editor.js';
 import { MonthGrid, entriesForDay, unavailableOn } from './month-grid.js';
 import { MonthPicker } from './month-picker.js';
+import { Brand, cap, monthLabel, MoscowClock } from './calendar-header.js';
+import { Dialog } from './dialog.js';
+import { Schedule } from './schedule.js';
 import './style.css';
 
-const cap = (text: string) => text[0].toUpperCase() + text.slice(1);
-const monthLabel = (date: Temporal.PlainDate) => cap(date.toLocaleString('ru-RU', { month: 'long', year: 'numeric' }).replace(/\s*г\.$/, ''));
 const clock = (event: Entry) => event.kind === 'timed' ? `${event.startTime}–${event.endTime}` : event.kind === 'period' ? 'Период' : 'Без времени';
-
-function Brand() {
-  return <div className="brand"><span className="brand-icon" aria-hidden="true"><span className="air-symbol" /></span><span>Calendar</span></div>;
-}
-
-function MoscowClock({ setCurrent }: { setCurrent: (date: Temporal.PlainDate) => void }) {
-  const [now, setNow] = useState(() => Temporal.Now.zonedDateTimeISO(zone));
-  const lastDate = useRef(now.toPlainDate());
-  useEffect(() => {
-    let timer: number;
-    function tick() {
-      window.clearTimeout(timer);
-      const current = Temporal.Now.zonedDateTimeISO(zone);
-      const date = current.toPlainDate();
-      if (!date.equals(lastDate.current)) {
-        lastDate.current = date;
-        setCurrent(date);
-      }
-      setNow(current);
-      timer = window.setTimeout(tick, 1000 - Date.now() % 1000);
-    }
-    tick();
-    document.addEventListener('visibilitychange', tick);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', tick);
-    };
-  }, [setCurrent]);
-  return <time className="moscow-clock" dateTime={now.toString({ timeZoneName: 'never', smallestUnit: 'second' })}>
-    <span>{cap(now.toPlainDate().toLocaleString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' }))}</span>
-    <span>{now.toPlainTime().toString({ smallestUnit: 'second' })} МСК</span>
-  </time>;
-}
+type Drop = { entry: Entry; source: string; target: string; copyId: string };
 
 function Login({ signedIn }: { signedIn: (user: string) => void }) {
   const [busy, setBusy] = useState(false);
@@ -84,7 +53,9 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
   const [month, setMonth] = useState(() => today().toString().slice(0, 7));
   const [entries, setEntries] = useState<Entry[]>([]);
   const [error, setError] = useState('');
-  const [moveError, setMoveError] = useState('');
+  const [drop, setDrop] = useState<Drop | null>(null);
+  const [dropError, setDropError] = useState('');
+  const [dropBusy, setDropBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [editor, setEditor] = useState<{ entry?: Entry } | null>(null);
@@ -156,10 +127,12 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
     select(Temporal.PlainDate.from(month + '-01').add({ months: amount }));
   }
 
-  async function moveEvent(entry: Entry, source: string, target: string) {
-    if (moving.current) return;
+  async function applyDrop(action: 'move' | 'copy') {
+    if (!drop || moving.current) return;
+    const { entry, source, target, copyId } = drop;
     moving.current = true;
-    setMoveError('');
+    setDropBusy(true);
+    setDropError('');
     try {
       const days = Temporal.PlainDate.from(source).until(target).days;
       const { id, version, series, startTime, endTime, ...fields } = entry;
@@ -171,20 +144,26 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
       if (event.unavailability) {
         event.unavailability = { from: shiftDay(event.unavailability.from), through: shiftDay(event.unavailability.through) };
       }
-      if (series) {
+      if (action === 'copy') {
+        await api('/events', 'POST', { id: copyId, event: { ...event, emoji: series?.emoji ?? entry.emoji } });
+      } else if (series) {
         await api(`/series/${series.id}/occurrences/${series.originalDate}`, 'PUT', { version, scope: 'single', event });
       } else {
         await api('/events/' + id, 'PUT', { version, event });
       }
+      setDrop(null);
       select(Temporal.PlainDate.from(target));
       setRevision(value => value + 1);
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) signedOut();
       else {
-        setMoveError(description(failure));
+        setDropError(description(failure));
         setRevision(value => value + 1);
       }
-    } finally { moving.current = false; }
+    } finally {
+      moving.current = false;
+      setDropBusy(false);
+    }
   }
 
   const selectedEntries = entriesForDay(entries, selected);
@@ -192,6 +171,7 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
     <header className="site-bar">
       <Brand />
       <div className="profile">
+        <button className="primary new-event" onClick={() => setEditor({})}><Plus size={17} /> Новое событие</button>
         <button className="icon logout" aria-label="Выйти" title="Выйти" onClick={async () => {
           try { await api('/auth/logout', 'POST'); signedOut(); }
           catch (failure) { setError(description(failure)); }
@@ -204,7 +184,6 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
           {monthLabel(Temporal.PlainDate.from(month + '-01'))}<ChevronDown size={16} />
         </button></h1>
         <div className="navigation">
-          <button className="primary new-event" onClick={() => setEditor({})}><Plus size={17} /> Новое событие</button>
           <button className="icon nav" aria-label="Предыдущий месяц" onClick={() => shift(-1)}><ChevronLeft size={18} /></button>
           <button className="secondary today" onClick={() => select(today())}>Сегодня</button>
           <button className="icon nav" aria-label="Следующий месяц" onClick={() => shift(1)}><ChevronRight size={18} /></button>
@@ -214,9 +193,11 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
         <section className="calendar-card" aria-label="Календарь на месяц">
           <div className="weekday-row">{weekdays.map(name => <span key={name}>{name}</span>)}</div>
           <MonthGrid month={month} current={current.toString()} selected={selected} entries={entries} selectedCell={selectedCell}
-            choose={date => select(date, true)} shift={shift} move={(entry, source, target) => void moveEvent(entry, source, target)} />
+            choose={date => select(date, true)} shift={shift} move={(entry, source, target) => {
+              setDropError('');
+              setDrop({ entry, source, target, copyId: crypto.randomUUID() });
+            }} />
           {error && <p className="calendar-error error" role="alert">{error} <button className="text-button" onClick={() => setRevision(x => x + 1)}>Повторить</button></p>}
-          {moveError && <p className="calendar-error error" role="alert">{moveError}</p>}
         </section>
         <section className={`day-card ${mobileDay ? ' day-open' : ''}`} aria-label="Детали дня" ref={details}>
           <div className="day-header">
@@ -245,6 +226,18 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
               </li>)}</ul> : <p className="empty">Свободный день</p>}
         </section>
       </div>
+      {drop && <Dialog close={() => { if (!dropBusy) setDrop(null); }}>
+        <div className="dialog-heading"><h2 id="dialog-title">Перенести или копировать?</h2></div>
+        <div className="editor">
+          <p className="drop-description">«{eventLabel(drop.entry)}» на {Temporal.PlainDate.from(drop.target).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+          {dropError && <p className="error" role="alert">{dropError}</p>}
+          <div className="form-options drop-options">
+            <button type="button" className="secondary" disabled={dropBusy} autoFocus onClick={() => setDrop(null)}>Отмена</button>
+            <button type="button" className="secondary" disabled={dropBusy} onClick={() => void applyDrop('move')}>Перенести</button>
+            <button type="button" className="primary" disabled={dropBusy} onClick={() => void applyDrop('copy')}>Копировать</button>
+          </div>
+        </div>
+      </Dialog>}
       {editor && <Editor selected={selected} entry={editor.entry} close={() => setEditor(null)} unauthorized={signedOut}
         saved={value => {
           setEditor(null);
@@ -282,4 +275,5 @@ function App() {
   return <Calendar signedOut={signOut} />;
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+const guest = /^\/schedule\/?$/.test(window.location.pathname);
+createRoot(document.getElementById('root')!).render(<StrictMode>{guest ? <Schedule /> : <App />}</StrictMode>);

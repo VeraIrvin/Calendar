@@ -4,7 +4,15 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   root: 'apps/web',
   base: '/calendar/',
-  plugins: [react()],
+  plugins: [react(), {
+    name: 'schedule-dev-route',
+    configureServer(server) {
+      server.middlewares.use((request, _response, next) => {
+        if (/^\/schedule\/?(?:\?|$)/.test(request.url ?? '')) request.url = '/calendar/';
+        next();
+      });
+    },
+  }],
   build: { outDir: '../../dist/web', emptyOutDir: true },
   server: {
     host: '127.0.0.1',

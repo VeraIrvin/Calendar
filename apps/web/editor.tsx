@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { CalendarDays, Clock3, Repeat2, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
-import { colors, durationMinutes, endAfter, eventInput, intensities, maxWeekInterval, nameOrEmojiMessage, seriesInput, timedInput, weekIntervalInput } from '../../packages/domain/calendar.js';
+import { colors, durationMinutes, endAfter, eventInput, intensities, maxWeekInterval, nameOrEmojiMessage, seriesEventInput, seriesInput, weekIntervalInput } from '../../packages/domain/calendar.js';
 import type { Color, Entry, EventInput, Intensity } from '../../packages/domain/calendar.js';
 import { api, ApiError, description } from './api.js';
 import { Dialog } from './dialog.js';
@@ -75,6 +75,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
   const [repeat, setRepeat] = useState(!!entry?.series);
   const [monthly, setMonthly] = useState(!!entry?.series?.monthDays);
   const [monthDays, setMonthDays] = useState(() => entry?.series?.monthDays ?? []);
+  const [weekendToFriday, setWeekendToFriday] = useState(entry?.series?.weekendToFriday ?? false);
   const [week, setWeek] = useState(() => entry?.series?.monthDays || !entry?.series
     ? [Temporal.PlainDate.from(entry?.series?.originalDate ?? entry?.date ?? selected).dayOfWeek] : entry.series.weekdays);
   const [weekInterval, setWeekInterval] = useState<number | ''>(entry?.series?.weekInterval ?? 1);
@@ -148,8 +149,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
     if (confirm || busy) return;
     if (!title.trim() && !display.emoji) { setError(nameOrEmojiMessage); return; }
     if (beginning && !shownEnd) { setError('Укажи длительность. Минуты должны быть от 0 до 59.'); setPanel('time'); return; }
-    if (repeat && !beginning) { setError('Укажи время начала серии.'); setPanel('time'); return; }
-    if (repeat && minutes > 1440) {
+    if (repeat && beginning && minutes > 1440) {
       setError('Укажи длительность до суток.');
       return;
     }
@@ -161,7 +161,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
         return;
       }
     }
-    const recurrence = monthly ? { monthDays } : { weekdays: week, weekInterval };
+    const recurrence = monthly ? { monthDays, weekendToFriday } : { weekdays: week, weekInterval };
     const marker = { color: display.color, intensity: display.intensity, emoji: display.emoji || null };
     const candidate = eventInput.safeParse({
       title: shorthand?.[1] ?? title,
@@ -178,18 +178,19 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
       const markerChanged = marker.color !== entry.color || marker.emoji !== series.emoji || marker.intensity !== (entry.intensity ?? 'normal');
       const scopeDate = scope === 'following' ? series.originalDate : entry.date;
       const ruleChanged = monthly !== !!series.monthDays || (monthly
-        ? !sameDates(monthDays, series.monthDays ?? [])
+        ? !sameDates(monthDays, series.monthDays ?? []) || weekendToFriday !== !!series.weekendToFriday
         : weekInterval !== series.weekInterval || !sameDates(week, series.weekdays));
       const scheduleChanged = candidate.data.title !== entry.title || date !== scopeDate ||
-        beginning !== entry.startTime || minutes !== durationMinutes(entry) || (scope === 'following' && ruleChanged);
+        beginning !== (entry.startTime ?? '') || (!!beginning && minutes !== durationMinutes(entry)) ||
+        (scope === 'following' && ruleChanged);
       if (!scheduleChanged && markerChanged) {
         await request('/series/' + series.id + '/marker', 'PATCH', { ...marker, version: entry.version }, entry.date);
         return;
       }
-      const timed = timedInput.safeParse(candidate.data);
-      if (!timed.success) { setError('Укажи время и длительность до суток.'); return; }
+      const occurrence = seriesEventInput.safeParse(candidate.data);
+      if (!occurrence.success) { setError(occurrence.error.issues[0].message); return; }
       await request(occurrenceUrl, 'PUT', {
-        scope, version: entry.version, event: timed.data,
+        scope, version: entry.version, event: occurrence.data,
         ...(scope === 'following' ? recurrence : {}),
         ...(markerChanged ? { marker } : {}),
       }, date);
@@ -197,7 +198,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
       const recurring = seriesInput.safeParse({
         event: candidate.data, ...recurrence, marker,
       });
-      if (!recurring.success) { setError('Проверь время, даты повторения и значок.'); return; }
+      if (!recurring.success) { setError('Проверь даты повторения и данные события.'); return; }
       await request('/series', 'POST', { id, ...recurring.data }, date);
     } else {
       await request(entry ? '/events/' + entry.id : '/events', entry ? 'PUT' : 'POST',
@@ -286,7 +287,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
             onChange={event => setCustomDuration({ ...duration, minutes: event.target.value })} /></label>
         </div>}
         <div className="form-options">
-          {!repeat && <button className="text-button" type="button" onClick={withoutTime}>Без времени</button>}
+          <button className="text-button" type="button" onClick={withoutTime}>Без времени</button>
           {!showCustomDuration &&
             <button className="text-button" type="button" onClick={() => setCustomDuration(splitDuration(presetMinutes))}>Своя длительность</button>}
           <button className="text-button" type="button" onClick={() => setPanel(null)}>Готово</button>
@@ -298,10 +299,16 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
           <button type="button" aria-pressed={!monthly} onClick={() => setMonthly(false)}>По неделям</button>
           <button type="button" aria-pressed={monthly} onClick={() => setMonthly(true)}>По месяцам</button>
         </div>}
-        {repeat && monthly && <div className="month-day-options" role="group" aria-label="Числа месяца">
-          {monthDates.map(day => <button key={day} className="option" type="button" aria-pressed={monthDays.includes(day)}
-            onClick={() => setMonthDays(previous => toggleDate(previous, day))}>{day}</button>)}
-        </div>}
+        {repeat && monthly && <>
+          <div className="month-day-options" role="group" aria-label="Числа месяца">
+            {monthDates.map(day => <button key={day} className="option" type="button" aria-pressed={monthDays.includes(day)}
+              onClick={() => setMonthDays(previous => toggleDate(previous, day))}>{day}</button>)}
+          </div>
+          <label className="check-label">
+            <input type="checkbox" checked={weekendToFriday} onChange={event => setWeekendToFriday(event.target.checked)} />
+            Переносить с выходных на пятницу
+          </label>
+        </>}
         {repeat && !monthly && <>
           <label className="week-interval">Интервал, недель
             <input type="number" inputMode="numeric" min={1} max={maxWeekInterval} step={1} required value={weekInterval}

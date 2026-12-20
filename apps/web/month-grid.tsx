@@ -101,13 +101,14 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
     choose(date);
   }
 
-  function eventButton(item: Entry, key: string, placement?: CSSProperties) {
+  function eventButton(item: Entry, key: string, placement?: CSSProperties, header = false) {
     const dateAt = (x: number, y: number) => placement ? calendarDayAt(x, y) ?? key : key;
     const Chip = markersOnly ? 'span' : 'button';
     const attributes = markersOnly ? { 'aria-hidden': true } : {
       type: 'button' as const, title: eventTooltip(item), 'aria-label': item.title ? undefined : eventLabel(item),
     };
-    return <Chip key={item.id} className={placement ? `event-chip period-strip ${item.color} intensity-${item.intensity ?? 'normal'}` : 'event-chip'}
+    return <Chip key={item.id} className={placement ? `event-chip period-strip ${item.color} intensity-${item.intensity ?? 'normal'}`
+      : header ? 'event-chip cell-money' : 'event-chip'}
       {...attributes} style={placement}
       onPointerDown={event => drag.start(event, item, dateAt(event.clientX, event.clientY))}
       onPointerMove={drag.track} onPointerUp={event => drag.finish(event, true)}
@@ -117,7 +118,7 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
         chooseDay(Temporal.PlainDate.from(event.detail ? dateAt(event.clientX, event.clientY) : key));
       }}>
       <EventMarker color={item.color} emoji={item.series?.emoji ?? item.emoji} intensity={item.intensity} />
-      {!markersOnly && <span className="chip-label">{item.kind === 'timed' && item.date === key &&
+      {!markersOnly && !header && <span className="chip-label">{item.kind === 'timed' && item.date === key &&
         <span className="chip-time">{item.startTime} </span>}{item.title}</span>}
     </Chip>;
   }
@@ -147,7 +148,8 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
           {week.map((date, index) => {
             const key = keys[index];
             const items = entriesForDay(entries, key);
-            const single = items.filter(item => item.kind !== 'period');
+            const money = items.find(item => item.kind === 'note' && !item.title && (item.series?.emoji ?? item.emoji) === '💰');
+            const single = items.filter(item => item.kind !== 'period' && item !== money);
             const dayPeriods = weekPeriods.filter(({ entry }) => entry.date <= key && entry.endDate >= key);
             const visibleLanes = dayPeriods.reduce((count, { lane }) =>
               lane < periodCapacity ? Math.max(count, lane + 1) : count, 0);
@@ -163,10 +165,13 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
             const label = date.toLocaleString('ru-RU', { day: 'numeric', month: 'long' });
             return <div key={key} data-calendar-day={key} style={{ '--period-lanes': visibleLanes } as CSSProperties}
               className={`day ${key.slice(0, 7) === month ? '' : ' outside'}${drag.preview?.target === key ? ' drop-target' : ''}${unavailable ? ' unavailable' : ''}`}>
-              <button className={`day-number ${key === current ? 'current' : ''}`}
-                ref={key === selected ? selectedCell : undefined}
-                aria-label={`${label}, событий: ${items.length}${unavailable ? ', недоступна' : ''}`}
-                aria-pressed={key === selected} aria-current={key === current ? 'date' : undefined} onClick={() => chooseDay(date)}>{date.day}</button>
+              <div className="cell-heading">
+                <button className={`day-number ${key === current ? 'current' : ''}`}
+                  ref={key === selected ? selectedCell : undefined}
+                  aria-label={`${label}, событий: ${items.length}${unavailable ? ', недоступна' : ''}`}
+                  aria-pressed={key === selected} aria-current={key === current ? 'date' : undefined} onClick={() => chooseDay(date)}>{date.day}</button>
+                {money && eventButton(money, key, undefined, true)}
+              </div>
               <div className="cell-entries">
                 {single.slice(0, visible).map(item => eventButton(item, key))}
                 {overflow > 0 && <span className="overflow-count" aria-hidden={markersOnly || undefined}>{!markersOnly && `+${overflow}`}</span>}

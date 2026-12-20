@@ -128,6 +128,22 @@ const migrations = [`
           AND cardinality(month_days) BETWEEN 1 AND 31
           AND month_days <@ ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31]::smallint[])
     );
+`, `
+  ALTER TABLE planner_series_rule
+    ADD COLUMN weekend_to_friday boolean NOT NULL DEFAULT false CHECK (NOT weekend_to_friday OR month_days IS NOT NULL),
+    ALTER COLUMN starts_at DROP NOT NULL,
+    DROP CONSTRAINT planner_series_rule_minutes_check,
+    ADD CONSTRAINT planner_series_rule_time_check CHECK (
+      (starts_at IS NULL AND minutes = 0) OR (starts_at IS NOT NULL AND minutes BETWEEN 1 AND 1440)
+    );
+  ALTER TABLE planner_series_exception
+    DROP CONSTRAINT planner_series_exception_check,
+    ADD CONSTRAINT planner_series_exception_check CHECK (
+      (starts_on IS NULL AND ends_on IS NULL AND starts_at IS NULL AND ends_at IS NULL AND title IS NULL)
+      OR (starts_on IS NOT NULL AND ends_on IS NOT NULL AND title IS NOT NULL AND
+        ((starts_at IS NULL AND ends_at IS NULL AND ends_on = starts_on)
+          OR (starts_at IS NOT NULL AND ends_at IS NOT NULL AND ends_at > starts_at AND ends_on >= starts_on)))
+    );
 `];
 
 export async function migrate() {
