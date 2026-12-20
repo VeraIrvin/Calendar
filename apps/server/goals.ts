@@ -2,9 +2,9 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { Temporal } from '@js-temporal/polyfill';
-import { day, month, today } from '../../packages/domain/calendar.js';
+import { day, month } from '../../packages/domain/calendar.js';
 import { annualTarget, goalProgress, goalWrite, goalYear, moneyProgress } from '../../packages/domain/goals.js';
-import type { Goal, GoalFact, GoalTarget } from '../../packages/domain/goals.js';
+import type { Goal, GoalFact, GoalTarget, WeeklyHabit } from '../../packages/domain/goals.js';
 import { pool, transaction } from './db.js';
 import { registerGoalActivity } from './goal-activity.js';
 import { registerHealthManagement } from './health-steps.js';
@@ -16,6 +16,7 @@ const periodQuery = z.object({
   year: z.string().regex(/^\d{4}$/).transform(Number).pipe(goalYear).optional(), month: month.optional(), date: day.optional(),
 }).strict().refine(value => !!value.month !== !!value.year);
 const tracking = z.object({ version: z.number().int().positive(), stopsOn: day.nullable() }).strict();
+const habitWeek = z.object({ week: day }).strict();
 const columns = `g.id, g.year, g.version, g.title, g.kind, g.color, g.emoji, g.unit, g.routine,
   to_char(g.starts_on, 'YYYY-MM-DD') AS "startsOn",
   to_char(g.stops_on, 'YYYY-MM-DD') AS "stopsOn",
@@ -36,7 +37,32 @@ async function writeTarget(client: PoolClient, id: string, target: GoalTarget) {
   `, [id, target.period, target.from, target.amount]);
 }
 
-export async function registerGoals(app: FastifyInstance) {
+export async function registerGoals(app: FastifyInstance, currentDay: () => Temporal.PlainDate) {
+  app.get('/goals/catalog', async () => {
+    const { rows } = await pool.query<Goal>(
+      `SELECT ${columns} FROM planner_goal g ORDER BY g.starts_on, g.title, g.id`);
+    return { goals: rows };
+  });
+
+  app.get('/goals/habits', async (request, reply) => {
+    const query = habitWeek.safeParse(request.query);
+    if (!query.success) return invalid(reply, 'Выбери неделю.');
+    const first = Temporal.PlainDate.from(query.data.week);
+    const last = first.add({ days: 6 });
+    if (first.dayOfWeek !== 1 || last.year < 1900 || first.year > 9999) return invalid(reply, 'Укажи понедельник недели.');
+    const { rows } = await pool.query<WeeklyHabit>(`
+      SELECT g.id, g.title, g.color, to_char(g.starts_on,'YYYY-MM-DD') AS "startsOn",
+        to_char(g.stops_on,'YYYY-MM-DD') AS "stopsOn",
+        coalesce((SELECT jsonb_agg(jsonb_build_object(
+          'id', a.id, 'version', a.version, 'date', to_char(a.recorded_on,'YYYY-MM-DD'), 'kind', a.kind, 'status', a.status
+        ) ORDER BY a.recorded_on) FROM planner_goal_activity a
+          WHERE a.goal_id=g.id AND a.kind='habit' AND a.recorded_on BETWEEN $1 AND $2), '[]') AS marks
+      FROM planner_goal g WHERE g.kind='habit' AND g.starts_on <= $2 AND (g.stops_on IS NULL OR g.stops_on > $1)
+      ORDER BY g.starts_on, g.id
+    `, [first.toString(), last.year > 9999 ? '9999-12-31' : last.toString()]);
+    return { habits: rows };
+  });
+
   app.get('/goals', async (request, reply) => {
     const query = periodQuery.safeParse(request.query);
     if (!query.success) return invalid(reply, 'Выбери месяц или год.');
@@ -44,7 +70,7 @@ export async function registerGoals(app: FastifyInstance) {
     if (!goalYear.safeParse(year).success) return invalid(reply, 'Проверь год.');
     const first = `${year}-01-01`;
     const last = `${year}-12-31`;
-    const currentDay = today().toString();
+    const actualDate = currentDay().toString();
     return transaction(async client => {
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
       const { rows } = await client.query<Goal>(`SELECT ${columns},
@@ -80,14 +106,14 @@ export async function registerGoals(app: FastifyInstance) {
       }
       return {
         goals: rows.filter(goal => goal.startsOn <= monthEnd && (!goal.stopsOn || goal.stopsOn > monthStart.toString()))
-          .map(goal => ({ ...goal, progress: goalProgress(goal, byGoal.get(goal.id) ?? [], monthStart.toString(), monthEnd, currentDay) })),
+          .map(goal => ({ ...goal, progress: goalProgress(goal, byGoal.get(goal.id) ?? [], monthStart.toString(), monthEnd, actualDate) })),
         annual: rows.map(goal => ({
           id: goal.id, title: goal.title, kind: goal.kind, color: goal.color, unit: goal.unit,
-          ...goalProgress(goal, byGoal.get(goal.id) ?? [], first, last, currentDay),
-          target: annualTarget(goal, first, last, currentDay),
+          ...goalProgress(goal, byGoal.get(goal.id) ?? [], first, last, actualDate),
+          target: annualTarget(goal, first, last, actualDate),
         })),
         money: rows.filter(goal => goal.kind === 'entries')
-          .map(goal => moneyProgress(goal, byGoal.get(goal.id) ?? [], year, currentDay)),
+          .map(goal => moneyProgress(goal, byGoal.get(goal.id) ?? [], year, actualDate)),
       };
     });
   });
@@ -96,6 +122,7 @@ export async function registerGoals(app: FastifyInstance) {
     const data = create.safeParse(request.body);
     if (!data.success) return invalid(reply, data.error.issues[0]?.message);
     const { id, year, goal, target } = data.data;
+    if (goal.kind === 'emotion') return invalid(reply, 'Тип цели «Эмоции» больше недоступен.');
     if (Number(goal.startsOn.slice(0, 4)) !== year) return invalid(reply, 'Дата начала должна быть в выбранном году.');
     const result = await transaction(async client => {
       const { rowCount } = await client.query(`
@@ -116,22 +143,27 @@ export async function registerGoals(app: FastifyInstance) {
     const { id } = params.data;
     const { goal, target, version } = data.data;
     const result = await transaction(async client => {
-      const { rows: [current] } = await client.query<Pick<Goal, 'year' | 'version' | 'kind' | 'stopsOn'>>(
-        `SELECT year, version, kind, to_char(stops_on,'YYYY-MM-DD') AS "stopsOn" FROM planner_goal WHERE id=$1 FOR UPDATE`, [id]);
+      const { rows: [current] } = await client.query<Pick<Goal, 'year' | 'version' | 'kind' | 'startsOn' | 'stopsOn'>>(
+        `SELECT year, version, kind, to_char(starts_on,'YYYY-MM-DD') AS "startsOn", to_char(stops_on,'YYYY-MM-DD') AS "stopsOn" FROM planner_goal WHERE id=$1 FOR UPDATE`, [id]);
       if (!current || current.version !== version) return { status: 'conflict' } as const;
+      if (goal.kind === 'emotion' && current.kind !== 'emotion') return { status: 'emotion' } as const;
       if (Number(goal.startsOn.slice(0, 4)) !== current.year) return { status: 'year' } as const;
       if (current.stopsOn && (goal.startsOn >= current.stopsOn || (target && target.from >= current.stopsOn))) return { status: 'stopped' } as const;
-      const { rows: [history] } = await client.query<{ firstTarget: string | null; firstRecord: string | null; linked: boolean }>(`
+      const { rows: [history] } = await client.query<{ firstTarget: string | null; firstRecord: string | null; firstTrackedRecord: string | null; linked: boolean }>(`
         SELECT (
           SELECT to_char(min(effective_on), 'YYYY-MM-DD') FROM planner_goal_target WHERE goal_id=$1
         ) AS "firstTarget", to_char(least(
           (SELECT min(recorded_on) FROM planner_goal_activity WHERE goal_id=$1),
           (SELECT min(recorded_on) FROM planner_goal_health_step WHERE goal_id=$1)
-        ), 'YYYY-MM-DD') AS "firstRecord",
+        ), 'YYYY-MM-DD') AS "firstRecord", (
+          SELECT to_char(min(recorded_on), 'YYYY-MM-DD') FROM planner_goal_activity
+          WHERE goal_id=$1 AND recorded_on >= $2
+        ) AS "firstTrackedRecord",
         EXISTS(SELECT 1 FROM planner_goal_health_link WHERE goal_id=$1) AS linked
-      `, [id]);
+      `, [id, current.startsOn]);
       if (history.firstTarget && history.firstTarget < goal.startsOn) return { status: 'targetDate' } as const;
-      if (history.firstRecord && history.firstRecord < goal.startsOn) return { status: 'recordDate' } as const;
+      const firstRecord = current.kind === 'entries' ? history.firstTrackedRecord : history.firstRecord;
+      if (firstRecord && firstRecord < goal.startsOn) return { status: 'recordDate' } as const;
       if (history.firstRecord && current.kind !== goal.kind) return { status: 'kind' } as const;
       if (history.linked && current.kind !== goal.kind) return { status: 'health' } as const;
       await client.query(`
@@ -143,6 +175,7 @@ export async function registerGoals(app: FastifyInstance) {
       return { status: 'saved', goal: saved } as const;
     });
     if (result.status === 'conflict') return conflict(reply);
+    if (result.status === 'emotion') return invalid(reply, 'Тип цели «Эмоции» больше недоступен.');
     if (result.status === 'year') return invalid(reply, 'Дата начала должна быть в году цели.');
     if (result.status === 'targetDate') return invalid(reply, 'Дата начала не может быть позже первой сохранённой нормы.');
     if (result.status === 'recordDate') return invalid(reply, 'Дата начала не может быть позже первой записи.');
@@ -177,6 +210,6 @@ export async function registerGoals(app: FastifyInstance) {
     if (result === 'records') return invalid(reply, 'Есть записи на более поздние даты. Выбери последний день после них.');
     return reply.code(204).send();
   });
-  await registerGoalActivity(app);
+  await registerGoalActivity(app, currentDay);
   await registerHealthManagement(app);
 }

@@ -226,7 +226,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
         return deleted.rowCount ? reply.code(204).send() : conflict(reply);
       });
       await registerSeries(calendar);
-      await registerGoals(calendar);
+      await registerGoals(calendar, () => now().toZonedDateTimeISO(zone).toPlainDate());
     });
   }, { prefix });
 

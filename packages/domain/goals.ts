@@ -116,5 +116,7 @@ export const activityInput = z.discriminatedUnion('kind', [
 ]);
 export type ActivityInput = z.infer<typeof activityInput>;
 export type ActivityRecord = ActivityInput & { id: string; version: number };
+export type HabitMark = Extract<ActivityRecord, { kind: 'habit' }>;
+export type WeeklyHabit = Pick<Goal, 'id' | 'title' | 'color' | 'startsOn' | 'stopsOn'> & { marks: HabitMark[] };
 type ActivityTotals = { amount: string | null; done: number; skipped: number };
 export type GoalActivity = { records: ActivityRecord[]; month: ActivityTotals; year: ActivityTotals };

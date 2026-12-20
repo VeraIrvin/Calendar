@@ -1,0 +1,103 @@
+.habits-garden { width: min(calc(100% - 4px), 1254px); margin: 0 auto 32px; color: #23332d; }
+.garden-stage { display: grid; grid-template-columns: 42px minmax(0, 1fr) 42px; align-items: center; gap: 10px; }
+.garden-stage > .nav { width: 100%; padding: 0; background: var(--soft); }
+.garden-actions { margin-inline: 52px; }
+.garden-heading { position: absolute; top: clamp(13px, 4%, 25px); left: clamp(12px, 3%, 31px); max-width: calc(100% - 85px); z-index: 1; pointer-events: none; }
+.garden-heading h2 { font: 650 clamp(20px, 2.4vw, 29px)/1.08 Georgia, serif; letter-spacing: -.025em; }
+.garden-heading .garden-back-current {
+  pointer-events: auto; width: 30px; height: 30px; margin-top: 5px;
+  background: #f7fcffb8; color: #23332d; border-radius: 8px;
+}
+.garden-heading .garden-back-current:hover { background: #fff; }
+.garden-heading p { margin-top: 3px; color: #435d54; font-size: clamp(12px, 1.65vw, 15px); }
+
+.garden-plot {
+  --flower-height: clamp(68px, 12vw, 138px);
+  --petal-size: clamp(10px, 1.65vw, 19px);
+  position: relative; isolation: isolate; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
+  min-height: clamp(220px, 30vw, 360px); padding: 0 clamp(5px, 2%, 24px) clamp(10px, 3%, 28px);
+  overflow: hidden; border-radius: 22px;
+  background: linear-gradient(180deg, #e1f1f8 0%, #eff7ee 52%, #9ac391 52%);
+}
+.garden-plot::before, .garden-plot::after { content: ''; pointer-events: none; position: absolute; z-index: -1; }
+.garden-plot::before {
+  left: -13%; right: -9%; top: 47%; height: 45%; background: #c3dbc4;
+  border-radius: 49% 42% 0 0 / 19% 23% 0 0; transform: rotate(-2.2deg);
+}
+.garden-plot::after { inset: 72% 0 0; background: #9ac391; }
+.garden-sun {
+  position: absolute; top: 9%; right: 9%; width: clamp(40px, 8vw, 87px); aspect-ratio: 1; pointer-events: none;
+  border-radius: 50%; background: #ffe6a3; box-shadow: 0 0 0 clamp(9px, 1.9vw, 22px) #fff3b769, 0 0 0 clamp(16px, 3vw, 36px) #fff0b033;
+}
+.garden-day {
+  position: relative; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0;
+  border: 0; padding: 0; background: transparent; color: #fff7eb;
+}
+.garden-day:focus-visible { z-index: 1; outline-offset: -2px; }
+.garden-day:disabled { cursor: default; }
+.garden-flowers { display: flex; align-items: flex-end; justify-content: center; min-width: 0; height: calc(var(--flower-height) + 32px); padding-inline: 1px; }
+.garden-weekday {
+  position: relative; display: grid; place-content: center; min-height: 52px; padding: 8px 0 3px; gap: 1px;
+  background: linear-gradient(180deg, #91664d 0 7px, #a97b60 7px); font-size: clamp(12px, 1.7vw, 16px); font-weight: 650;
+}
+.garden-day:first-of-type .garden-weekday { border-radius: 13px 0 0 14px; }
+.garden-day:last-of-type .garden-weekday { border-radius: 0 13px 14px 0; }
+.garden-day:not(:last-of-type) .garden-weekday { border-right: 1px solid #fff4; }
+.garden-day:hover .garden-weekday { filter: brightness(1.09); }
+.garden-day[aria-pressed=true] .garden-weekday { background: linear-gradient(180deg, #79583e 0 7px, #82593f 7px); }
+.garden-weekday time { color: #fff3e7; font-size: clamp(10px, 1.1vw, 13px); font-weight: 500; font-variant-numeric: tabular-nums; }
+.garden-day[aria-current=date] .garden-weekday > span { text-decoration: underline; text-underline-offset: 3px; }
+
+.garden-flower {
+  --bloom-color: var(--garden-color, var(--event-color, #66b9a1));
+  position: relative; flex: 0 1 42px; min-width: 0; height: calc(var(--flower-height) * var(--stem-height));
+  opacity: 0; transform-origin: 50% 100%; transform: translateY(3px) scale(.38, 0);
+  transition: transform 230ms ease-in, opacity 180ms ease-in;
+}
+.garden-flower[data-grown=true] {
+  opacity: 1; transform: translateY(2px) scale(1);
+  transition: transform 550ms cubic-bezier(.17,.95,.25,1.16), opacity 120ms ease-out;
+}
+.garden-stalk {
+  position: absolute; bottom: 0; height: 100%; left: calc(50% - 3px); width: 7px;
+  border-left: 3px solid #598865; border-radius: 45% 0 0 26%; transform: rotate(4deg); transform-origin: bottom;
+}
+.garden-stalk::before, .garden-stalk i {
+  content: ''; position: absolute; top: 55%; left: -17px; width: clamp(10px, 1.7vw, 20px); height: 8px;
+  background: #75a481; border-radius: 100% 0 100% 0; transform: rotate(53deg);
+}
+.garden-stalk i { top: 48%; left: -1px; transform: rotate(33deg); }
+.garden-bloom { position: absolute; top: 0; left: 50%; width: 0; height: 0; transform: rotate(-10deg); }
+.garden-bloom > i {
+  position: absolute; width: var(--petal-size); height: calc(var(--petal-size) * 1.05);
+  border-radius: 55% 60% 48% 54%; background: var(--bloom-color);
+  transform: translate(-50%, -50%) rotate(var(--petal-angle)) translateY(calc(var(--petal-size) * -.64));
+}
+.garden-bloom b {
+  position: absolute; width: calc(var(--petal-size) * .78); aspect-ratio: 1;
+  background: #ffcd55; border: 2px solid #fff3cd; border-radius: 50%; transform: translate(-50%, -50%);
+}
+
+.garden-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 13px; }
+.garden-habit {
+  --button-color: var(--garden-color, var(--event-color, #66b9a1));
+  min-height: 38px; max-width: 100%; display: inline-flex; align-items: center; gap: 7px; padding: 5px 13px;
+  border: 1px solid color-mix(in srgb, var(--button-color) 45%, #e0e9e4); border-radius: 22px;
+  background: color-mix(in srgb, var(--button-color) 28%, white); color: #23332d; font-size: 13px; font-weight: 650; overflow-wrap: anywhere;
+}
+.garden-habit:hover { background: color-mix(in srgb, var(--button-color) 40%, white); }
+.garden-habit[aria-pressed=true] { border-color: color-mix(in srgb, var(--button-color) 63%, #263b32); background: color-mix(in srgb, var(--button-color) 76%, white); }
+.garden-habit span { width: 9px; height: 9px; flex: 0 0 9px; border-radius: 50%; background: var(--button-color); box-shadow: 0 0 0 1px #253c3038; }
+.garden-habit:disabled { opacity: .56; cursor: default; }
+.habits-garden > .error { margin-top: 10px; }
+@media (max-width: 680px) {
+  .habits-garden { width: calc(100% - 8px); }
+  .garden-stage { grid-template-columns: 28px minmax(0, 1fr) 28px; gap: 3px; }
+  .garden-actions { margin-inline: 31px; }
+  .garden-plot { border-radius: 14px; }
+  .garden-stalk::before { left: -11px; }
+  .garden-weekday { min-height: 48px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .garden-flower, .garden-flower[data-grown=true] { transition: none; }
+}

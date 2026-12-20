@@ -73,6 +73,7 @@ export type Entry = Omit<EventInput, 'endDate'> & {
 };
 export const eventLabel = (entry: Entry) => entry.title || entry.series?.emoji || entry.emoji || 'Событие';
 export const today = () => Temporal.Now.plainDateISO(zone);
+export const mondayOf = (date: Temporal.PlainDate) => date.subtract({ days: date.dayOfWeek - 1 });
 
 export function monthGrid(value: string) {
   const first = Temporal.PlainDate.from(value + '-01');

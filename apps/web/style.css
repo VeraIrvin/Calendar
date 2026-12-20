@@ -116,14 +116,21 @@ h1 { font-size: clamp(24px, 4vw, 39px); letter-spacing: -.055em; line-height: 1.
 .agenda-item { flex: 1; min-width: 0; display: grid; grid-template-columns: 19px 98px minmax(0,1fr); align-items: center; gap: 8px; padding: 10px 3px; overflow-wrap: anywhere; }
 .text-button:hover { background: var(--soft); }
 .agenda-item small { color: var(--muted); font-variant-numeric: tabular-nums; }
-.tracker-workspace .page-header { flex-wrap: wrap; }
-.tracker-workspace .page-header .navigation { margin-left: auto; }
+.tracker-workspace { --tracker-scene-height: clamp(280px, 38vw, 460px); }
 .tracker-workspace .tracker-heading { padding-bottom: 0; }
-.tracker-day-stage { --tracker-scene-height: clamp(280px, 38vw, 460px); min-height: var(--tracker-scene-height); position: relative; }
-.tracker-month-nav { display: flex; justify-content: space-between; align-items: center; position: absolute; z-index: 4; inset: 0 0 auto; height: var(--tracker-scene-height); pointer-events: none; }
-.tracker-month-nav .nav { width: 42px; height: 42px; pointer-events: auto; background: #fffffff0; }
-.tracker-month-nav .nav:hover { background: var(--soft); }
-.tracker-month-nav .nav:disabled, .day-picker button:disabled { opacity: .35; cursor: default; }
+.tracker-year-picker { position: relative; }
+.tracker-year-list { position: absolute; z-index: 6; top: 100%; left: 0; width: 194px; padding: 6px; border: 1px solid var(--line); background: white; box-shadow: 0 6px 18px #0002; }
+.tracker-year-range { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-size: 13px; color: var(--muted); }
+.tracker-year-options { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
+.tracker-year-options .option { justify-content: center; min-height: 34px; font-variant-numeric: tabular-nums; }
+.tracker-year-options [aria-current=true] { background: var(--ink); color: white; }
+.tracker-workspace .nav:disabled, .day-picker button:disabled { opacity: .35; cursor: default; }
+.goal-manager-actions { display: flex; gap: 5px; }
+.goal-manager-list h3 { margin: 0 0 4px; font-size: 13px; color: var(--muted); }
+.goal-manager-list ul { list-style: none; padding: 0; margin: 0; }
+.goal-manager-list li { border-top: 1px solid var(--line); }
+.goal-manager-row { display: grid; grid-template-columns: 19px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; padding: 9px 5px; text-align: left; overflow-wrap: anywhere; }
+.goal-manager-row small { display: block; color: var(--muted); margin-top: 3px; }
 .day-picker { padding: 0 19px 19px; }
 .day-picker-navigation { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 9px; }
 .day-picker-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; text-align: center; }

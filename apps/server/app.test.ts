@@ -418,8 +418,8 @@ test('owner can edit custom goals and change a target without losing earlier nor
   assert.deepEqual(createdHabit.json().targets, []);
   const emotion = { ...habit, title: 'Настроение', kind: 'emotion', routine: null };
   const createdEmotion = await create({ id: emotionId, year: 2027, goal: emotion });
-  assert.equal(createdEmotion.statusCode, 201, createdEmotion.body);
-  assert.equal(createdEmotion.json().kind, 'emotion');
+  assert.equal(createdEmotion.statusCode, 400, createdEmotion.body);
+  assert.equal((await update({ version: 1, goal: emotion })).statusCode, 400);
   const renamed = { ...goal, title: 'Кредит' };
   const changed = await update({ version: 1, goal: renamed, target: { ...target, from: '2027-03-01', amount: '96000.25' } });
   assert.equal(changed.statusCode, 200, changed.body);
@@ -444,7 +444,8 @@ test('owner can edit custom goals and change a target without losing earlier nor
 test('goal activity records habits, one daily value and separate contributions', async t => {
   assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
   await migrate();
-  const app = await buildApp({ origin });
+  let time = Temporal.Instant.from('2027-01-04T10:00:00Z');
+  const app = await buildApp({ origin, now: () => time });
   const ids = { habit: randomUUID(), daily: randomUUID(), entries: randomUUID() };
   t.after(async () => {
     await pool.query('DELETE FROM planner_goal WHERE id = ANY($1::uuid[])', [Object.values(ids)]);
@@ -453,6 +454,7 @@ test('goal activity records habits, one daily value and separate contributions',
   const goals = api + '/goals';
   const base = (kind: keyof typeof ids) => goals + '/' + ids[kind] + '/activity';
   assert.equal((await app.inject({ url: base('daily') + '?month=2027-01' })).statusCode, 401);
+  assert.equal((await app.inject({ url: goals + '/habits?week=2027-01-04' })).statusCode, 401);
   const login = await app.inject({ method: 'POST', url: api + '/auth/login',
     headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
   assert.equal(login.statusCode, 200);
@@ -481,12 +483,33 @@ test('goal activity records habits, one daily value and separate contributions',
   assert.equal((await add('habit', habit, mark)).statusCode, 201);
   assert.equal((await add('habit', habit, mark)).statusCode, 200);
   assert.equal((await add('habit', habit)).statusCode, 409);
+  const garden = await app.inject({ url: goals + '/habits?week=2027-01-04', headers });
+  assert.equal(garden.statusCode, 200, garden.body);
+  const { habits } = garden.json();
+  assert.deepEqual(habits.filter((item: { id: string }) => Object.values(ids).some(id => id === item.id)).map(
+    (item: { id: string; marks: object[] }) => ({ id: item.id, marks: item.marks }),
+  ), [{ id: ids.habit, marks: [{ ...habit, id: mark, version: 1 }] }]);
+  const laterWeek = await app.inject({ url: goals + '/habits?week=2027-01-11', headers });
+  assert.deepEqual(laterWeek.json().habits.find((item: { id: string }) => item.id === ids.habit).marks, []);
+  assert.equal((await app.inject({ url: goals + '/habits?week=2027-01-05', headers })).statusCode, 400);
   assert.deepEqual((await read('habit')).month, { amount: null, done: 1, skipped: 0 });
   const changedHabit = await edit('habit', mark, 1, { ...habit, status: 'skipped' });
   assert.equal(changedHabit.statusCode, 204, changedHabit.body);
   assert.deepEqual((await read('habit')).year, { amount: null, done: 0, skipped: 1 });
   assert.equal((await remove('habit', mark, 2)).statusCode, 204);
   assert.deepEqual((await read('habit')).records, []);
+  const gardenRoute = goals + '/' + ids.habit + '/habits/';
+  const toggle = (date: string, done: boolean) => app.inject({ method: 'PUT', url: gardenRoute + date, headers, payload: { done } });
+  const planted = await toggle('2027-01-07', true);
+  assert.equal(planted.statusCode, 200, planted.body);
+  assert.equal(planted.json().mark.status, 'done');
+  assert.deepEqual((await toggle('2027-01-07', true)).json(), planted.json());
+  assert.equal((await toggle('2027-01-11', true)).statusCode, 409);
+  assert.deepEqual((await toggle('2027-01-07', false)).json(), { mark: null });
+  assert.equal((await toggle('2027-01-07', true)).statusCode, 200);
+  time = Temporal.Instant.from('2027-01-11T00:00:00Z');
+  assert.equal((await toggle('2027-01-07', false)).statusCode, 409);
+  assert.equal((await read('habit')).month.done, 1);
 
   const daily = { kind: 'daily', date: '2027-01-04', amount: '8000' };
   const total = randomUUID();
@@ -519,6 +542,23 @@ test('goal activity records habits, one daily value and separate contributions',
   assert.equal((await add('entries', { ...entry, amount: '-1000' })).statusCode, 201);
   assert.equal((await read('entries')).month.amount, '7000.00');
   assert.equal((await read('entries')).year.amount, '72000.00');
+
+  time = Temporal.Instant.from('2027-02-01T00:00:00Z');
+  const beforeStart = { ...entry, date: '2027-01-02', amount: '100' };
+  const correct = (kind: keyof typeof ids, activity: object, id = randomUUID()) => app.inject({
+    method: 'POST', url: base(kind), headers, payload: { id, activity, correction: true },
+  });
+  assert.equal((await add('entries', beforeStart)).statusCode, 400);
+  assert.equal((await correct('entries', { ...beforeStart, date: '2026-12-31' })).statusCode, 400);
+  assert.equal((await correct('entries', { ...beforeStart, date: '2027-02-01' })).statusCode, 400);
+  assert.equal((await correct('habit', habit)).statusCode, 400);
+  const correctionId = randomUUID();
+  assert.equal((await correct('entries', beforeStart, correctionId)).statusCode, 201);
+  assert.equal((await correct('entries', beforeStart, correctionId)).statusCode, 200);
+  assert.equal((await read('entries')).month.amount, '7100.00');
+  const updated = await app.inject({ method: 'PUT', url: goals + '/' + ids.entries, headers,
+    payload: { version: 1, goal: { ...profile, kind: 'entries', title: 'Накопления' } } });
+  assert.equal(updated.statusCode, 200, updated.body);
 });
 
 test('Apple Health imports only authorized daily step totals and preserves manual corrections', async t => {

@@ -54,15 +54,21 @@
 }
 .money-card h2 { font: 600 clamp(21px, 2.4vw, 29px)/1.08 Georgia, serif; letter-spacing: -.025em; }
 .money-jar-card { display: flex; flex-direction: column; gap: 13px; }
-.money-card-heading { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 10px; }
+.money-card-heading { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 8px; }
+.money-card-controls { display: flex; align-items: center; gap: 4px; }
+.money-card-controls .money-back-current { width: 30px; height: 30px; background: #edf6f1; }
+.money-card-controls .money-back-current:hover { background: #cceee0; }
 .money-card-heading p { margin-top: 3px; color: var(--money-muted); font-size: 13px; }
 .money-card-icon { display: grid; place-items: center; width: 39px; height: 39px; border: 0; padding: 0; border-radius: 12px; background: #e1f4ec; color: #149477; }
 .money-card-icon:hover, .money-card-icon[aria-expanded=true] { background: #cceee0; color: #087c61; }
 .money-jar-percent { color: #087c61; font-size: clamp(15px, 2vw, 21px); font-variant-numeric: tabular-nums; }
 .money-jar-display {
-  display: grid; place-items: center; flex: 1; min-height: 246px; padding: 26px 8px 12px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center;
+  flex: 1; min-height: 246px; padding: 26px 8px 12px;
   border-radius: 18px; background: linear-gradient(180deg, #f8fcfb 0%, #e2f5ee 100%);
 }
+.money-jar-display .nav { width: clamp(28px, 4vw, 42px); min-width: 0; padding: 0; background: var(--soft); }
+.money-jar-display .nav:last-child { justify-self: end; }
 .money-jar { position: relative; width: clamp(137px, 20vw, 176px); height: 204px; }
 .money-deposit { position: absolute; z-index: 4; inset: 0; pointer-events: none; }
 .money-drop-coin {
@@ -148,7 +154,7 @@
 .money-quick-add button:last-child { background: #078465; border-color: #078465; color: white; }
 .money-quick-add button:last-child:hover { background: #066e54; }
 .money-quick-add button:disabled { opacity: .48; cursor: default; }
-.money-quick-withdraw[hidden] { display: none; }
+.money-quick-add[hidden] { display: none; }
 .money-quick-withdraw button:last-child { background: #fff; border-color: #d3e6df; color: var(--money-ink); }
 .money-quick-withdraw button:last-child:hover { background: #eff9f5; }
 .money-button-ring {
@@ -171,6 +177,7 @@
 @media (max-width: 680px) {
   .money-block { width: calc(100% - 22px); }
   .money-mountain { border-radius: 14px; }
+  .money-jar { width: clamp(115px, 40vw, 137px); }
   .money-stop-label { padding-inline: 4px; }
   .money-stop[data-month="01"] .money-stop-label { left: 3px; top: 14px; }
   .money-stop[data-month="10"] .money-stop-label { left: -26px; }

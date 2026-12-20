@@ -1,17 +1,20 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { PoolClient } from 'pg';
+import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
-import { month } from '../../packages/domain/calendar.js';
+import { day, mondayOf, month } from '../../packages/domain/calendar.js';
 import { activeGoalOn, activityInput } from '../../packages/domain/goals.js';
-import type { ActivityInput, Goal, GoalActivity } from '../../packages/domain/goals.js';
+import type { ActivityInput, Goal, GoalActivity, HabitMark } from '../../packages/domain/goals.js';
 import { pool, transaction } from './db.js';
 
 const goalParams = z.object({ id: z.uuid() });
 const recordParams = goalParams.extend({ record: z.uuid() });
 const version = z.number().int().positive();
-const addInput = z.object({ id: z.uuid(), activity: activityInput }).strict();
+const addInput = z.object({ id: z.uuid(), activity: activityInput, correction: z.literal(true).optional() }).strict();
 const changeInput = z.object({ version, activity: activityInput }).strict();
 const removeInput = z.object({ version }).strict();
+const gardenDate = goalParams.extend({ date: day });
+const gardenInput = z.object({ done: z.boolean() }).strict();
 const queryInput = z.object({ month }).strict();
 const route = '/goals/:id/activity';
 const invalid = (reply: FastifyReply, message = 'Проверь данные записи.') => reply.code(400).send({ message });
@@ -30,7 +33,37 @@ function activityError(goal: Pick<Goal, 'kind' | 'startsOn' | 'stopsOn'>, activi
   if (!activeGoalOn(goal, activity.date)) return 'Дата должна попадать в период отслеживания цели.';
 }
 
-export async function registerGoalActivity(app: FastifyInstance) {
+export async function registerGoalActivity(app: FastifyInstance, currentDay: () => Temporal.PlainDate) {
+  app.put('/goals/:id/habits/:date', async (request, reply) => {
+    const params = gardenDate.safeParse(request.params);
+    const input = gardenInput.safeParse(request.body);
+    if (!params.success || !input.success) return invalid(reply);
+    const { id, date } = params.data;
+    const result = await transaction(async client => {
+      const goal = await lockGoal(client, id);
+      if (!goal || goal.kind !== 'habit') return { status: 'missing' } as const;
+      if (!mondayOf(Temporal.PlainDate.from(date)).equals(mondayOf(currentDay()))) return { status: 'closed' } as const;
+      if (!activeGoalOn(goal, date)) return { status: 'inactive' } as const;
+      if (!input.data.done) {
+        await client.query("DELETE FROM planner_goal_activity WHERE goal_id=$1 AND recorded_on=$2 AND kind='habit'", [id, date]);
+        return { status: 'saved', mark: null } as const;
+      }
+      const { rows: [mark] } = await client.query<HabitMark>(`
+        INSERT INTO planner_goal_activity(id, goal_id, kind, recorded_on, status)
+        VALUES (gen_random_uuid(),$1,'habit',$2,'done')
+        ON CONFLICT (goal_id, recorded_on) WHERE kind <> 'entries'
+        DO UPDATE SET status='done', version=planner_goal_activity.version +
+          CASE WHEN planner_goal_activity.status='done' THEN 0 ELSE 1 END
+        RETURNING id, version, kind, status, to_char(recorded_on,'YYYY-MM-DD') AS date
+      `, [id, date]);
+      return { status: 'saved', mark } as const;
+    });
+    if (result.status === 'missing') return missing(reply);
+    if (result.status === 'closed') return reply.code(409).send({ message: 'Отметки можно менять только в текущей неделе.' });
+    if (result.status === 'inactive') return invalid(reply, 'Дата должна попадать в период отслеживания привычки.');
+    return { mark: result.mark };
+  });
+
   app.get(route, async (request, reply) => {
     const params = goalParams.safeParse(request.params);
     const query = queryInput.safeParse(request.query);
@@ -64,12 +97,22 @@ export async function registerGoalActivity(app: FastifyInstance) {
     const input = addInput.safeParse(request.body);
     if (!params.success || !input.success) return invalid(reply, input.error?.issues[0]?.message);
     const goalId = params.data.id;
-    const { id, activity } = input.data;
+    const { id, activity, correction } = input.data;
     const result = await transaction(async client => {
       const goal = await lockGoal(client, goalId);
       if (!goal) return { missing: true } as const;
-      const message = activityError(goal, activity);
-      if (message) return { message } as const;
+      if (correction) {
+        const first = activity.date.slice(0, 4) + '-01-01';
+        const last = activity.date.slice(0, 4) + '-12-31';
+        if (goal.kind !== 'entries' || activity.kind !== 'entries' ||
+          activity.date.slice(0, 7) >= currentDay().toString().slice(0, 7) ||
+          goal.startsOn > last || (goal.stopsOn && goal.stopsOn <= first)) {
+          return { message: 'Выбери завершённый месяц из года, когда отслеживалась цель.' } as const;
+        }
+      } else {
+        const message = activityError(goal, activity);
+        if (message) return { message } as const;
+      }
       const { rowCount } = await client.query(`
         INSERT INTO planner_goal_activity(id, goal_id, kind, recorded_on, status, amount)
         VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING

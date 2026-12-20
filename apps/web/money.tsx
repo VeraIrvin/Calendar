@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { Mountain, PiggyBank } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CornerUpLeft, Mountain, PiggyBank } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
 import { activeGoalOn } from '../../packages/domain/goals.js';
 import type { MoneyGoal, SavingsMonth } from '../../packages/domain/goals.js';
@@ -74,7 +74,7 @@ function MountainTrail() {
   return <canvas ref={canvas} className="money-trail" aria-hidden="true" />;
 }
 
-function SavingsMountain({ goal, month, unit }: { goal: MoneyGoal; month: string; unit: string }) {
+function SavingsMountain({ goal, year, currentMonth, unit }: { goal: MoneyGoal; year: string; currentMonth: string; unit: string }) {
   const annual = percent(goal);
   const position = fill(goal) / 100;
   return <section className="money-mountain" aria-label="Годовой путь накоплений">
@@ -83,9 +83,9 @@ function SavingsMountain({ goal, month, unit }: { goal: MoneyGoal; month: string
       <Mountain size={17} aria-hidden="true" />
       {annual === null ? rubles(goal.amount, unit) + ' за год' : percentLabel(annual) + ' пути'}
     </div>
-    <span className="money-summit">{month.slice(0, 4)}</span>
+    <span className="money-summit">{year}</span>
     {goal.months.map((item, index) => {
-      const current = item.month === month;
+      const current = item.month === currentMonth;
       const label = monthName(item.month);
       return <div key={item.month} className={'money-stop ' + (index % 2 && index < 11 ? 'money-stop-above' : 'money-stop-below')}
         data-current={current || undefined}
@@ -103,8 +103,10 @@ function SavingsMountain({ goal, month, unit }: { goal: MoneyGoal; month: string
   </section>;
 }
 
-function SavingsJar({ stats, unit, disabled, busy, change, add }: {
-  stats: SavingsMonth; unit: string; disabled: boolean; busy: boolean; change?: MoneyChange; add: (value: number) => void;
+function SavingsJar({ stats, unit, month, closed, disabled, busy, change, add, move, backToCurrent }: {
+  stats: SavingsMonth; unit: string; month: Temporal.PlainDate; closed: boolean; disabled: boolean;
+  busy: boolean; change?: MoneyChange; add: (value: number) => void; move: (direction: number) => void;
+  backToCurrent?: () => void;
 }) {
   const progress = percent(stats);
   const current = rubles(stats.amount, unit);
@@ -113,7 +115,7 @@ function SavingsJar({ stats, unit, disabled, busy, change, add }: {
   const motion = change && stats.amount !== change.previous ? change : undefined;
   const funded = stats.target !== null && stats.amount >= stats.target;
   const celebrate = !!(funded && motion && motion.amount > 0 && stats.target !== null && motion.previous < stats.target);
-  const [withdrawalsOpen, setWithdrawalsOpen] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
   const [count, setCount] = useState(stats.amount);
   const visibleCount = useRef(stats.amount);
   const motionId = motion?.id;
@@ -151,18 +153,26 @@ function SavingsJar({ stats, unit, disabled, busy, change, add }: {
 
   return <section className="money-card money-jar-card" aria-label="Накопления за месяц">
     <header className="money-card-heading">
-      <button type="button" className="money-card-icon" aria-label="Кнопки списания" title="Кнопки списания"
-        aria-expanded={withdrawalsOpen} aria-controls="money-withdrawal-buttons"
-        onClick={() => setWithdrawalsOpen(value => !value)}><PiggyBank size={20} aria-hidden="true" /></button>
+      <div className="money-card-controls">
+        <button type="button" className="money-card-icon" aria-label={closed ? 'Корректировка накоплений' : 'Кнопки списания'}
+          title={closed ? 'Корректировка накоплений' : 'Кнопки списания'}
+          aria-expanded={adjusting} aria-controls={closed ? 'money-deposit-buttons money-withdrawal-buttons' : 'money-withdrawal-buttons'}
+          onClick={() => setAdjusting(value => !value)}><PiggyBank size={20} aria-hidden="true" /></button>
+        {backToCurrent && <button type="button" className="money-card-icon money-back-current"
+          aria-label="Вернуться к текущему месяцу" title="Вернуться к текущему месяцу"
+          onClick={backToCurrent}><CornerUpLeft size={17} aria-hidden="true" /></button>}
+      </div>
       <div>
         <h2>Накопления</h2>
-        <p>{monthLabel(Temporal.PlainDate.from(stats.month + '-01'))}</p>
+        <p>{monthLabel(month)}</p>
       </div>
       <strong className="money-jar-percent" aria-label={progress === null ? 'Месячная норма не задана' : percentLabel(progress) + ' от месячной нормы'}>
         {shownProgress === null ? '—' : percentLabel(shownProgress)}
       </strong>
     </header>
     <div className="money-jar-display">
+      <button type="button" className="icon nav" aria-label="Предыдущий месяц" disabled={month.month === 1}
+        onClick={() => move(-1)}><ChevronLeft size={20} /></button>
       <div className="money-jar" style={style}>
         <div className="money-jar-lid" aria-hidden="true" />
         {motion && motion.amount > 0 && <div key={motion.id} className="money-deposit" aria-hidden="true">
@@ -186,6 +196,8 @@ function SavingsJar({ stats, unit, disabled, busy, change, add }: {
         </div>
         {funded && <span className={'money-funded' + (celebrate ? ' money-funded-pop' : '')} role="status">Норма выполнена</span>}
       </div>
+      <button type="button" className="icon nav" aria-label="Следующий месяц" disabled={month.month === 12}
+        onClick={() => move(1)}><ChevronRight size={20} /></button>
     </div>
     <div className="money-bar money-jar-progress" role="progressbar" aria-label="Наполнение банки" aria-valuenow={fill(stats)}
       aria-valuetext={target ? current + ' из ' + target : current} style={style}><span /></div>
@@ -193,10 +205,10 @@ function SavingsJar({ stats, unit, disabled, busy, change, add }: {
       <span><strong>{rubles(shown, unit)}</strong>{target && <> из {target}</>}</span>
       {target && <span>{target} / месяц</span>}
     </div>
-    <div className="money-quick-add" aria-label="Пополнить накопления">
+    <div className="money-quick-add" id="money-deposit-buttons" hidden={closed && !adjusting} aria-label="Пополнить накопления">
       {quickAmounts.map(amountButton)}
     </div>
-    <div className="money-quick-add money-quick-withdraw" id="money-withdrawal-buttons" hidden={!withdrawalsOpen} aria-label="Уменьшить накопления">
+    <div className="money-quick-add money-quick-withdraw" id="money-withdrawal-buttons" hidden={!adjusting} aria-label="Уменьшить накопления">
       {quickAmounts.map(value => amountButton(-value))}
     </div>
   </section>;
@@ -220,9 +232,14 @@ function MonthlySavings({ months, month, unit }: { months: SavingsMonth[]; month
   </section>;
 }
 
-export function MoneyBlock({ date, revision, unauthorized }: { date: string; revision: number; unauthorized: () => void }) {
-  const year = date.slice(0, 4);
-  const month = date.slice(0, 7);
+export function MoneyBlock({ start, current, revision, unauthorized, goToCurrentYear }: {
+  start: Temporal.PlainDate; current: Temporal.PlainDate; revision: number; unauthorized: () => void; goToCurrentYear: () => void;
+}) {
+  const [selected, setSelected] = useState(() => start.with({ day: 1 }));
+  const year = String(start.year);
+  const month = selected.toString().slice(0, 7);
+  const currentMonth = current.toString().slice(0, 7);
+  const closed = month < currentMonth;
   const [data, setData] = useState<{ year: string; goals: MoneyGoal[] }>();
   const [preferred, setPreferred] = useState('');
   const [busy, setBusy] = useState(false);
@@ -250,13 +267,18 @@ export function MoneyBlock({ date, revision, unauthorized }: { date: string; rev
   const goal = goals.find(item => item.id === preferred) ?? goals.find(item => /кредит/iu.test(item.title)) ?? goals[0];
   const stats = goal?.months.find(item => item.month === month);
   const shownChange = change?.goal === goal?.id && change?.month === month ? change : undefined;
+  const last = selected.with({ day: selected.daysInMonth }).toString();
+  const first = selected.toString();
+  let date = currentMonth === month ? current.toString() : closed ? last : first;
+  if (month > currentMonth && goal && date < goal.startsOn) date = goal.startsOn;
+  const canRecord = !!goal && (closed || date <= last && activeGoalOn(goal, date));
 
   useEffect(() => {
     setChange(undefined);
   }, [goal?.id, month]);
 
   async function add(amount: number) {
-    if (!goal || !stats || saving.current || !activeGoalOn(goal, date)) return;
+    if (!goal || !stats || saving.current || !canRecord) return;
     const key = [goal.id, date, amount].join(':');
     if (pending.current?.key !== key) pending.current = { key, id: crypto.randomUUID() };
     saving.current = true;
@@ -265,6 +287,7 @@ export function MoneyBlock({ date, revision, unauthorized }: { date: string; rev
     try {
       await api('/goals/' + goal.id + '/activity', 'POST', {
         id: pending.current.id,
+        correction: closed ? true : undefined,
         activity: { kind: 'entries', date, amount: String(amount) },
       });
       const { money } = await readMoney(year);
@@ -289,11 +312,16 @@ export function MoneyBlock({ date, revision, unauthorized }: { date: string; rev
         {goals.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
       </select>
     </label>}
-    <SavingsMountain goal={goal} month={month} unit={unit} />
+    <SavingsMountain goal={goal} year={year} currentMonth={currentMonth} unit={unit} />
     <div className="money-cards">
-      <SavingsJar key={goal.id + month} stats={stats} unit={unit} disabled={!activeGoalOn(goal, date)}
-        busy={busy} change={shownChange} add={value => void add(value)} />
-      <MonthlySavings months={goal.months} month={month} unit={unit} />
+      <SavingsJar key={goal.id + month + closed} stats={stats} unit={unit} month={selected} closed={closed} disabled={!canRecord}
+        busy={busy} change={shownChange} add={value => void add(value)}
+        move={direction => setSelected(value => value.add({ months: direction }))}
+        backToCurrent={month === currentMonth ? undefined : () => {
+          if (start.year === current.year) setSelected(current.with({ day: 1 }));
+          else goToCurrentYear();
+        }} />
+      <MonthlySavings months={goal.months} month={currentMonth} unit={unit} />
     </div>
     {(writeError || loadError) && <p className="error" role="alert">{writeError || loadError}</p>}
   </section>;

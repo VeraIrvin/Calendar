@@ -10,7 +10,7 @@ import { Dialog } from './dialog.js';
 import { colorNames, EventMarker } from './editor.js';
 import { EmojiPicker } from './emoji-picker.js';
 
-const kindLabels: Record<GoalInput['kind'], string> = { entries: 'Деньги', habit: 'Привычки', daily: 'Шаги', emotion: 'Эмоции' };
+export const kindLabels: Record<GoalInput['kind'], string> = { entries: 'Деньги', habit: 'Привычки', daily: 'Шаги', emotion: 'Эмоции' };
 const units = { entries: '₽', daily: 'шагов', habit: null, emotion: null };
 const periodLabels = { day: 'в день', week: 'в неделю', month: 'в месяц', year: 'в год' };
 const dateLabel = (date: string) => Temporal.PlainDate.from(date).toLocaleString('ru-RU', { day: 'numeric', month: 'long' });
@@ -126,7 +126,8 @@ export function GoalForm({ initialDate, entry, close, saved, unauthorized, stale
             setPlan(false);
             setAmount('');
           }}>
-            {goalKinds.map(kind => <option key={kind} value={kind}>{kindLabels[kind]}</option>)}
+            {goalKinds.filter(kind => kind !== 'emotion' || draft.kind === 'emotion')
+              .map(kind => <option key={kind} value={kind} disabled={kind === 'emotion'}>{kindLabels[kind]}</option>)}
           </select>
         </label>
         <label>Дата начала<input type="date" required min={`${year}-01-01`} max={`${year}-12-31`} value={draft.startsOn}
