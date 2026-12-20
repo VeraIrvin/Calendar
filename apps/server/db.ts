@@ -115,6 +115,19 @@ const migrations = [`
     DROP CONSTRAINT planner_series_color_check,
     ADD CONSTRAINT planner_series_color_check CHECK (color IN ('violet', 'rose', 'pink', 'orange', 'amber', 'green', 'teal', 'blue', 'indigo', 'gray')),
     ADD COLUMN intensity text NOT NULL DEFAULT 'normal' CHECK (intensity IN ('soft', 'normal', 'strong'));
+`, `
+  ALTER TABLE planner_event
+    DROP CONSTRAINT planner_event_title_check,
+    ADD CONSTRAINT planner_event_title_check CHECK (char_length(title) <= 120 AND (btrim(title) <> '' OR emoji IS NOT NULL));
+  ALTER TABLE planner_series_rule
+    ALTER COLUMN weekdays DROP NOT NULL,
+    ADD COLUMN month_days smallint[],
+    ADD CONSTRAINT planner_series_rule_schedule_check CHECK (
+      (weekdays IS NOT NULL AND month_days IS NULL)
+      OR (weekdays IS NULL AND month_days IS NOT NULL AND week_interval = 1
+          AND cardinality(month_days) BETWEEN 1 AND 31
+          AND month_days <@ ARRAY[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31]::smallint[])
+    );
 `];
 
 export async function migrate() {

@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChevronDown, ChevronLeft, ChevronRight, LogOut, Pencil, Plus, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
-import { today, zone } from '../../packages/domain/calendar.js';
+import { eventLabel, today, zone } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
 import { api, ApiError, description } from './api.js';
 import { Editor, EventMarker, weekdays } from './editor.js';
@@ -192,7 +192,6 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
     <header className="site-bar">
       <Brand />
       <div className="profile">
-        <button className="primary new-event" onClick={() => setEditor({})}><Plus size={17} /> Новое событие</button>
         <button className="icon logout" aria-label="Выйти" title="Выйти" onClick={async () => {
           try { await api('/auth/logout', 'POST'); signedOut(); }
           catch (failure) { setError(description(failure)); }
@@ -205,8 +204,9 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
           {monthLabel(Temporal.PlainDate.from(month + '-01'))}<ChevronDown size={16} />
         </button></h1>
         <div className="navigation">
-          <button className="secondary today" onClick={() => select(today())}>Сегодня</button>
+          <button className="primary new-event" onClick={() => setEditor({})}><Plus size={17} /> Новое событие</button>
           <button className="icon nav" aria-label="Предыдущий месяц" onClick={() => shift(-1)}><ChevronLeft size={18} /></button>
+          <button className="secondary today" onClick={() => select(today())}>Сегодня</button>
           <button className="icon nav" aria-label="Следующий месяц" onClick={() => shift(1)}><ChevronRight size={18} /></button>
         </div>
       </header>
@@ -241,7 +241,7 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
                   <small>{clock(item)}</small><b>{item.title}</b>
                 </div>
                 <button className="icon agenda-edit" onClick={() => setEditor({ entry: item })}
-                  aria-label={`Изменить «${item.title}»`} title="Изменить"><Pencil size={17} /></button>
+                  aria-label={`Изменить «${eventLabel(item)}»`} title="Изменить"><Pencil size={17} /></button>
               </li>)}</ul> : <p className="empty">Свободный день</p>}
         </section>
       </div>

@@ -48,7 +48,7 @@ h1 { font-size: clamp(24px, 4vw, 39px); letter-spacing: -.055em; line-height: 1.
   position: relative; grid-template-rows: minmax(0, 1fr);
   height: clamp(76px, calc((100svh - var(--calendar-top) - 8px) / var(--weeks)), var(--maximum-week-height));
   --day-top: 6px; --day-number-height: 24px; --day-gap: 3px; --period-height: 25px;
-  --compact-chip-height: 20px; --chip-gap: 2px; --overflow-height: 14px;
+  --compact-chip-height: 20px; --chip-gap: 2px; --overflow-height: 14px; --marker-columns: 1;
 }
 .day { position: relative; border-top: 1px solid var(--line); border-right: 1px solid var(--line); background: white; padding: var(--day-top) 7px; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--day-gap); }
 .day:nth-child(7n) { border-right: 0; }
@@ -118,6 +118,8 @@ dialog::backdrop { background: #19191955; }
 .month-picker-year input { text-align: center; font-variant-numeric: tabular-nums; }
 .month-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
 .month-options .option { white-space: normal; min-height: 42px; }
+.month-day-options { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+.month-day-options .option { padding-inline: 2px; font-variant-numeric: tabular-nums; }
 .editor, .login form { display: grid; gap: 12px; }
 .editor { padding: 1px 19px 19px; }
 .event-title-row { display: flex; gap: 6px; }
@@ -172,23 +174,36 @@ input[type=date], input[type=time] { min-width: 0; }
   .nav { width: 29px; height: 32px; }
   .weekday-row span { padding-inline: 4px; }
   .month-grid { --maximum-week-height: 128px; }
-  .calendar-week { --day-top: 3px; --day-gap: 2px; --period-height: 23px; --compact-chip-height: 18px; --chip-gap: 1px; }
+  .calendar-week { --day-top: 3px; --day-gap: 2px; --period-height: 17px; --compact-chip-height: 17px; --chip-gap: 2px; --marker-columns: 2; }
   .day { padding-inline: 3px; }
   .day-number { width: 24px; }
-  .event-chip { font-size: 11px; min-height: 16px; gap: 1px; }
-  .period-strip { margin-inline: 1px; padding-inline: 2px; }
-  .chip-time { display: none; }
-  .event-chip .event-marker { width: 14px; height: 15px; }
-  .event-chip .event-emoji { font-size: 12px; }
-  .event-chip .event-square { width: 8px; height: 8px; }
-  .overflow-count { padding: 0; }
+  .cell-entries { display: grid; grid-template-columns: repeat(var(--marker-columns), 15px); grid-auto-rows: var(--compact-chip-height); align-content: start; column-gap: 1px; overflow: hidden; }
+  .month-grid .event-chip { align-items: center; min-height: 0; padding-block: 0; }
+  .cell-entries > .event-chip { justify-content: center; }
+  .month-grid .event-marker { width: 15px; height: 15px; overflow: hidden; }
+  .month-grid .event-emoji { font-size: 12px; }
+  .month-grid .event-square { width: 7px; height: 7px; border-radius: 50%; }
+  .month-grid .period-strip { margin-inline: 1px; padding-inline: 2px; }
+  .period-strip .event-marker { height: 13px; }
+  .period-strip .event-emoji { font-size: 10px; }
+  .period-strip .event-square { display: none; }
+  .overflow-count { display: grid; place-items: center; padding: 0; }
+  .overflow-count::before { content: ''; width: 2px; height: 2px; border-radius: 50%; background: currentColor; box-shadow: -3px 0 currentColor, 3px 0 currentColor; }
   .day-card:not(.day-open) > :not(.day-header), .day-card:not(.day-open) .day-caption { display: none; }
   .day-open .mobile-close { display: inline-flex; }
   .day-card { scroll-margin-block: 10px; }
   .agenda-item { grid-template-columns: 17px 74px minmax(0,1fr); gap: 5px; }
   .agenda-edit { width: 44px; height: 44px; }
+  .palette-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px; }
+  .palette-intensity { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+  .palette-actions .option { padding-inline: 4px; font-size: 12px; gap: 2px; }
+  .palette-intensity .event-marker { width: 9px; }
+}
+@media (min-width: 430px) and (max-width: 660px) {
+  .calendar-week { --marker-columns: 3; }
 }
 @media (max-width: 360px) {
   .site-bar .brand { font-size: 18px; }
   .new-event svg { display: none; }
+  .palette-intensity .event-marker { display: none; }
 }

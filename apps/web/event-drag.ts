@@ -51,7 +51,7 @@ export function useEventDrag(move: (entry: Entry, source: string, target: string
     active.frame = window.requestAnimationFrame(scroll);
   }
 
-  function start(event: PointerEvent<HTMLButtonElement>, entry: Entry, source: string) {
+  function start(event: PointerEvent<HTMLElement>, entry: Entry, source: string) {
     if (event.button !== 0 || !event.isPrimary || gesture.current) return;
     const { clientX: x, clientY: y, pointerId: pointer } = event;
     const active: Gesture = { entry, source, pointer, startX: x, startY: y, x, y, active: false, hold: 0, frame: 0 };

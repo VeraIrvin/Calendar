@@ -53,23 +53,28 @@ test('owner can create, edit and delete events with protected and versioned writ
   assert.equal(first.statusCode, 201);
   assert.equal(first.json().intensity, 'normal');
   assert.equal((await app.inject({ method: 'POST', url: api + '/events', headers, payload: { id, event: entry } })).statusCode, 200);
-  const vacation = { title: 'Период', kind: 'period', date: '2026-12-20', endDate: '2027-01-03', color: 'teal', emoji: '🏝️',
+  const vacation = { title: '', kind: 'period', date: '2026-12-20', endDate: '2027-01-03', color: 'teal', emoji: '🏝️',
     unavailability: { from: '2026-12-24', through: '2027-01-02' },
   };
   assert.equal((await app.inject({ method: 'POST', url: api + '/events', headers,
     payload: { id: period, event: { ...vacation, unavailability: { ...vacation.unavailability, through: '2027-01-04' } } } })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'POST', url: api + '/events', headers,
+    payload: { id: period, event: { ...vacation, emoji: null } } })).statusCode, 400);
   assert.equal((await app.inject({ method: 'POST', url: api + '/events', headers,
     payload: { id: period, event: { ...vacation, intensity: 'soft' } } })).statusCode, 201);
   const read = await app.inject({ url: calendar, headers });
   assert.equal(read.statusCode, 200);
   assert.equal(read.json().entries.find((row: { id: string }) => row.id === id).startTime, '12:00');
   const savedPeriod = read.json().entries.find((row: { id: string }) => row.id === period);
+  assert.equal(savedPeriod.title, '');
   assert.deepEqual(savedPeriod.unavailability, vacation.unavailability);
   assert.equal(savedPeriod.emoji, vacation.emoji);
   assert.equal(savedPeriod.color, 'teal');
   assert.equal(savedPeriod.intensity, 'soft');
+  assert.equal((await app.inject({ method: 'PUT', url: api + '/events/' + period, headers,
+    payload: { version: 1, event: { ...vacation, emoji: null } } })).statusCode, 400);
   const editedPeriod = await app.inject({ method: 'PUT', url: api + '/events/' + period, headers,
-    payload: { version: 1, event: { ...vacation, unavailability: null, emoji: null } } });
+    payload: { version: 1, event: { ...vacation, title: 'Период', unavailability: null, emoji: null } } });
   assert.equal(editedPeriod.statusCode, 200);
   assert.equal(editedPeriod.json().unavailability, null);
   assert.equal(editedPeriod.json().emoji, null);
@@ -194,4 +199,54 @@ test('series use the configured number of weeks across months and interval chang
   })).statusCode, 204);
   assert.deepEqual(await occurrences('2027-03'), [['2027-03-04', 2], ['2027-03-15', 2], ['2027-03-18', 3]]);
   assert.deepEqual(await occurrences('2027-04'), [['2027-04-05', 3], ['2027-04-08', 3], ['2027-04-26', 3], ['2027-04-29', 3]]);
+});
+
+test('monthly series use selected dates, skip missing dates and support unnamed occurrences', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const app = await buildApp({ origin });
+  const seriesId = randomUUID();
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_series WHERE id=$1', [seriesId]);
+    await app.close();
+  });
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  assert.equal(login.statusCode, 200);
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const entry = { title: '', kind: 'timed', date: '2027-02-06', startTime: '12:00', endTime: '13:00', color: 'blue' };
+  const marker = { color: 'blue', emoji: '🌿' };
+  const payload = { id: seriesId, event: entry, monthDays: [5, 20, 31], marker };
+  const create = (body: object) => app.inject({ method: 'POST', url: api + '/series', headers, payload: body });
+  assert.equal((await create({ ...payload, monthDays: [5, 5] })).statusCode, 400);
+  assert.equal((await create({ ...payload, weekdays: [5] })).statusCode, 400);
+  assert.equal((await create({ ...payload, marker: { ...marker, emoji: null } })).statusCode, 400);
+  assert.equal((await create(payload)).statusCode, 201);
+  const base = api + '/series/' + seriesId;
+  async function entries(month: string): Promise<Entry[]> {
+    const response = await app.inject({ url: api + '/months/' + month, headers });
+    assert.equal(response.statusCode, 200);
+    return response.json().entries.filter((item: Entry) => item.series?.id === seriesId && item.date.startsWith(month));
+  }
+  assert.deepEqual((await entries('2027-02')).map(item => item.date), ['2027-02-20']);
+  const march = await entries('2027-03');
+  assert.deepEqual(march.map(item => item.date), ['2027-03-05', '2027-03-20', '2027-03-31']);
+  assert.ok(march.every(item => item.title === '' && item.series?.emoji === '🌿'));
+  assert.deepEqual(march[0].series?.monthDays, [5, 20, 31]);
+  assert.deepEqual((await entries('2027-04')).map(item => item.date), ['2027-04-05', '2027-04-20']);
+  const clearMarker = await app.inject({ method: 'PATCH', url: base + '/marker', headers,
+    payload: { version: 1, ...marker, emoji: null } });
+  assert.equal(clearMarker.statusCode, 400);
+  const move = (date: string) => app.inject({ method: 'PUT', url: base + '/occurrences/' + date, headers,
+    payload: { version: 1, scope: 'single', event: { ...entry, date: '2027-03-21' } } });
+  assert.equal((await move('2027-03-06')).statusCode, 409);
+  assert.equal((await move('2027-03-20')).statusCode, 204);
+  const weekly = await app.inject({ method: 'PUT', url: base + '/occurrences/2027-03-31', headers,
+    payload: { version: 2, scope: 'following', weekdays: [3], event: { ...entry, date: '2027-03-31' } } });
+  assert.equal(weekly.statusCode, 204);
+  const updatedMarch = await entries('2027-03');
+  assert.deepEqual(updatedMarch.map(item => item.date), ['2027-03-05', '2027-03-21', '2027-03-31']);
+  assert.deepEqual(updatedMarch[1].series?.monthDays, [5, 20, 31]);
+  assert.equal(updatedMarch[2].series?.monthDays, undefined);
+  assert.deepEqual((await entries('2027-04')).map(item => item.date), ['2027-04-07', '2027-04-14', '2027-04-21', '2027-04-28']);
 });

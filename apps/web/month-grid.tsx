@@ -1,23 +1,23 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, RefObject } from 'react';
 import { Temporal } from '@js-temporal/polyfill';
-import { durationMinutes, monthGrid, visibleEnd } from '../../packages/domain/calendar.js';
+import { durationMinutes, eventLabel, monthGrid, visibleEnd } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
 import { placePeriods } from './calendar-periods.js';
 import { EventMarker } from './editor.js';
 import { calendarDayAt, useEventDrag } from './event-drag.js';
 
 const visibleEventsPerDay = 5;
-const initialSpace = { content: 110, period: 25, chip: 20, gap: 2, overflow: 14 };
+const initialSpace = { content: 110, period: 25, chip: 20, gap: 2, overflow: 14, columns: 1 };
 
 function eventTooltip(item: Entry) {
-  if (item.kind !== 'timed' || !item.startTime || !item.endTime) return item.title;
+  if (item.kind !== 'timed' || !item.startTime || !item.endTime) return eventLabel(item);
   const total = Math.max(0, Math.round(durationMinutes(item)));
   const hours = Math.floor(total / 60);
   const minutes = total % 60;
   const length = [hours ? `${hours} ч` : '', minutes || !hours ? `${minutes} мин` : ''].filter(Boolean).join(' ');
   const daysUntilEnd = Temporal.PlainDate.from(item.date).until(item.endDate).days;
-  return `${item.title}, ${length} · ${item.startTime}–${item.endTime}${daysUntilEnd ? ` (+${daysUntilEnd} дн.)` : ''}`;
+  return `${eventLabel(item)}, ${length} · ${item.startTime}–${item.endTime}${daysUntilEnd ? ` (+${daysUntilEnd} дн.)` : ''}`;
 }
 
 export const entriesForDay = (entries: Entry[], day: string) =>
@@ -75,10 +75,11 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
         1 - 2 * size('--day-top') - size('--day-number-height') - size('--day-gap');
       const next = {
         content, period: size('--period-height'), chip: size('--compact-chip-height'),
-        gap: size('--chip-gap'), overflow: size('--overflow-height'),
+        gap: size('--chip-gap'), overflow: size('--overflow-height'), columns: size('--marker-columns'),
       };
       setSpace(previous => previous.content === next.content && previous.period === next.period &&
-        previous.chip === next.chip && previous.gap === next.gap && previous.overflow === next.overflow ? previous : next);
+        previous.chip === next.chip && previous.gap === next.gap && previous.overflow === next.overflow &&
+        previous.columns === next.columns ? previous : next);
     }
     measure();
     const observer = new ResizeObserver(measure);
@@ -91,6 +92,7 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
   }, [month]);
 
   const periodCapacity = Math.max(1, Math.floor((space.content - space.chip - space.overflow - space.gap) / space.period));
+  const markersOnly = space.columns > 1;
 
   function chooseDay(date: Temporal.PlainDate) {
     const key = date.toString();
@@ -101,8 +103,12 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
 
   function eventButton(item: Entry, key: string, placement?: CSSProperties) {
     const dateAt = (x: number, y: number) => placement ? calendarDayAt(x, y) ?? key : key;
-    return <button key={item.id} className={placement ? `event-chip period-strip ${item.color} intensity-${item.intensity ?? 'normal'}` : 'event-chip'}
-      type="button" title={eventTooltip(item)} style={placement}
+    const Chip = markersOnly ? 'span' : 'button';
+    const attributes = markersOnly ? { 'aria-hidden': true } : {
+      type: 'button' as const, title: eventTooltip(item), 'aria-label': item.title ? undefined : eventLabel(item),
+    };
+    return <Chip key={item.id} className={placement ? `event-chip period-strip ${item.color} intensity-${item.intensity ?? 'normal'}` : 'event-chip'}
+      {...attributes} style={placement}
       onPointerDown={event => drag.start(event, item, dateAt(event.clientX, event.clientY))}
       onPointerMove={drag.track} onPointerUp={event => drag.finish(event, true)}
       onPointerCancel={drag.finish} onLostPointerCapture={drag.finish} onContextMenu={event => event.preventDefault()}
@@ -111,9 +117,9 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
         chooseDay(Temporal.PlainDate.from(event.detail ? dateAt(event.clientX, event.clientY) : key));
       }}>
       <EventMarker color={item.color} emoji={item.series?.emoji ?? item.emoji} intensity={item.intensity} />
-      <span className="chip-label">{item.kind === 'timed' && item.date === key &&
-        <span className="chip-time">{item.startTime} </span>}{item.title}</span>
-    </button>;
+      {!markersOnly && <span className="chip-label">{item.kind === 'timed' && item.date === key &&
+        <span className="chip-time">{item.startTime} </span>}{item.title}</span>}
+    </Chip>;
   }
 
   return <>
@@ -136,7 +142,7 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
         const weekPeriods = periods.filter(({ entry }) => entry.date <= keys[6] && entry.endDate >= keys[0]);
         const visiblePeriods = weekPeriods.filter(({ lane }) => lane < periodCapacity);
         const weekLanes = visiblePeriods.reduce((count, { lane }) => Math.max(count, lane + 1), 0);
-        const eventSlot = space.chip + space.gap + 3;
+        const eventSlot = space.chip + space.gap + (markersOnly ? 0 : 3);
         return <div key={keys[0]} className="calendar-week">
           {week.map((date, index) => {
             const key = keys[index];
@@ -147,10 +153,11 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
               lane < periodCapacity ? Math.max(count, lane + 1) : count, 0);
             const hiddenPeriods = dayPeriods.filter(({ lane }) => lane >= periodCapacity).length;
             const available = space.content - visibleLanes * space.period;
-            const slots = Math.min(visibleEventsPerDay, Math.floor((available + space.gap) / eventSlot));
+            const capacity = Math.floor((available + space.gap) / eventSlot) * space.columns;
+            const slots = Math.min(visibleEventsPerDay, capacity);
             const reserveOverflow = hiddenPeriods > 0 || single.length > slots;
-            const visible = reserveOverflow
-              ? Math.max(0, Math.min(slots, Math.floor((available - space.overflow) / eventSlot))) : slots;
+            const maxWithOverflow = markersOnly ? capacity - 1 : Math.floor((available - space.overflow) / eventSlot);
+            const visible = Math.max(0, reserveOverflow ? Math.min(slots, maxWithOverflow) : slots);
             const overflow = Math.max(0, single.length - visible) + hiddenPeriods;
             const unavailable = unavailableOn(items, key);
             const label = date.toLocaleString('ru-RU', { day: 'numeric', month: 'long' });
@@ -162,7 +169,7 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
                 aria-pressed={key === selected} aria-current={key === current ? 'date' : undefined} onClick={() => chooseDay(date)}>{date.day}</button>
               <div className="cell-entries">
                 {single.slice(0, visible).map(item => eventButton(item, key))}
-                {overflow > 0 && <span className="overflow-count">+{overflow}</span>}
+                {overflow > 0 && <span className="overflow-count" aria-hidden={markersOnly || undefined}>{!markersOnly && `+${overflow}`}</span>}
               </div>
             </div>;
           })}

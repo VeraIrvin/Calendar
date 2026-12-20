@@ -14,8 +14,9 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 export const emojiInput = z.string().trim().min(1).max(32)
   .refine(value => [...graphemes.segment(value)].length === 1 &&
     /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(value), 'Выбери один эмодзи.');
+export const nameOrEmojiMessage = 'Укажи название или выбери эмодзи.';
 export const eventInput = z.object({
-  title: z.string().trim().min(1).max(120),
+  title: z.string().trim().max(120),
   kind: z.enum(['timed', 'note', 'period']),
   date: day,
   endDate: day.optional(),
@@ -44,22 +45,30 @@ export const eventInput = z.object({
 });
 
 export type EventInput = z.infer<typeof eventInput>;
-export const weekdaysInput = z.array(z.number().int().min(1).max(7)).min(1).max(7)
+export const oneOffInput = eventInput.refine(event => !!(event.title || event.emoji), nameOrEmojiMessage);
+const weekdaysInput = z.array(z.number().int().min(1).max(7)).min(1).max(7)
+  .refine(items => new Set(items).size === items.length);
+const monthDaysInput = z.array(z.number().int().min(1).max(31)).min(1).max(31)
   .refine(items => new Set(items).size === items.length);
 export const maxWeekInterval = 2_147_483_647;
 export const weekIntervalInput = z.number().int().min(1).max(maxWeekInterval);
+export const recurrenceInput = z.object({
+  weekdays: weekdaysInput.optional(), weekInterval: weekIntervalInput.optional(), monthDays: monthDaysInput.optional(),
+}).strict().refine(value =>
+  value.monthDays ? !value.weekdays && value.weekInterval === undefined : !!value.weekdays,
+  'Выбери дни недели или числа месяца.');
 export const markerInput = z.object({ emoji: emojiInput.nullable(), color: z.enum(colors), intensity: intensityInput.optional() }).strict();
 export const timedInput = eventInput.refine(event => event.kind === 'timed' &&
   durationMinutes(event) > 0 && durationMinutes(event) <= 1440,
   'Событие в серии должно длиться не более суток.');
-export const seriesInput = z.object({
-  event: timedInput, weekdays: weekdaysInput, weekInterval: weekIntervalInput.default(1), marker: markerInput,
-}).strict();
+export const seriesInput = recurrenceInput.safeExtend({ event: timedInput, marker: markerInput })
+  .refine(series => !!(series.event.title || series.marker.emoji), nameOrEmojiMessage);
 export type SeriesInput = z.infer<typeof seriesInput>;
 export type Entry = Omit<EventInput, 'endDate'> & {
   id: string; version: number; endDate: string;
-  series?: { id: string; originalDate: string; weekdays: number[]; weekInterval: number; emoji: string | null };
+  series?: { id: string; originalDate: string; weekdays: number[]; weekInterval: number; monthDays?: number[]; emoji: string | null };
 };
+export const eventLabel = (entry: Entry) => entry.title || entry.series?.emoji || entry.emoji || 'Событие';
 export const today = () => Temporal.Now.plainDateISO(zone);
 
 export function monthGrid(value: string) {

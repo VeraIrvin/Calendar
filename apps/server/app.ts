@@ -7,7 +7,7 @@ import { verify } from '@node-rs/argon2';
 import { createHash, randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { z } from 'zod';
-import { asInstant, eventInput, month, monthGrid } from '../../packages/domain/calendar.js';
+import { asInstant, month, monthGrid, oneOffInput } from '../../packages/domain/calendar.js';
 import type { Entry, EventInput } from '../../packages/domain/calendar.js';
 import { pool, transaction } from './db.js';
 import { expandSeries, registerSeries } from './series.js';
@@ -21,8 +21,8 @@ const credentials = z.object({
   password: z.string().min(1).max(128),
 }).strict();
 const identifier = z.object({ id: z.uuid() });
-const createEntry = z.object({ id: z.uuid(), event: eventInput }).strict();
-const updateEntry = z.object({ version: z.number().int().positive(), event: eventInput }).strict();
+const createEntry = z.object({ id: z.uuid(), event: oneOffInput }).strict();
+const updateEntry = z.object({ version: z.number().int().positive(), event: oneOffInput }).strict();
 const deleteEntry = z.object({ version: z.number().int().positive() }).strict();
 const columns = `id, version, title, kind, color, emoji, intensity, notes,
   to_char(starts_on, 'YYYY-MM-DD') AS date,
@@ -163,7 +163,8 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
       calendar.put('/events/:id', async (request, reply) => {
         const params = identifier.safeParse(request.params);
         const input = updateEntry.safeParse(request.body);
-        if (!params.success || !input.success) return invalid(reply);
+        if (!params.success) return invalid(reply);
+        if (!input.success) return invalid(reply, input.error.issues.find(issue => issue.code === 'custom')?.message);
         const { rows } = await pool.query<Entry>(`
           UPDATE planner_event SET title=$3, kind=$4, starts_on=$5, ends_on=$6, starts_at=$7,
             ends_at=$8, color=$9, notes=$10, unavailable_from=$11, unavailable_through=$12, emoji=$13,
