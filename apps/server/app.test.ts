@@ -1,6 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
 import { Temporal } from '@js-temporal/polyfill';
 import { buildApp } from './app.js';
@@ -825,4 +825,52 @@ test('weight uses the lowest reading per day for both the current display and th
     assert.equal(response.statusCode, 200, response.body);
     assert.deepEqual(response.json(), { today, days: [day] });
   }
+});
+
+test('Picooc ingestion is authenticated and idempotent and updates weight history in Moscow time', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const token = randomBytes(32).toString('base64url');
+  const app = await buildApp({ origin,
+    now: () => Temporal.Instant.from('2027-01-01T12:00:00Z'),
+    picoocTokenDigest: createHash('sha256').update(token).digest('hex'),
+  });
+  const id = randomUUID();
+  const secondId = randomUUID();
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_weight_measurement WHERE id IN ($1,$2)', [id, secondId]);
+    await pool.query('DELETE FROM planner_picooc_receipt WHERE id IN ($1,$2)', [id, secondId]);
+    await app.close();
+  });
+  const url = api + '/integrations/picooc/measurements';
+  const payload = { id, kilograms: 72.35, measuredAt: '2026-12-31T21:15:00Z', source: 'picooc_mini_lite' };
+  const submit = (body: object, key = token) => app.inject({
+    method: 'POST', url, headers: { authorization: 'Bearer ' + key }, payload: body,
+  });
+  assert.equal((await submit(payload, randomBytes(32).toString('base64url'))).statusCode, 401);
+  assert.equal((await submit({ ...payload, kilograms: 72.31 })).statusCode, 400);
+  const responses = await Promise.all([submit(payload), submit(payload)]);
+  assert.deepEqual(responses.map(response => response.statusCode).sort(), [200, 201]);
+  assert.equal((await submit({ ...payload, kilograms: 72.40 })).statusCode, 409);
+  assert.equal((await submit({ ...payload, id: secondId, measuredAt: '2026-12-31T21:16:00Z' })).statusCode, 201);
+
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  assert.equal(login.statusCode, 200);
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const history = api + '/weight/measurements';
+  const items = (await app.inject({ url: history + '?year=2027', headers })).json().measurements;
+  assert.deepEqual(items.filter((item: { id: string }) => (item.id === id || item.id === secondId)).map(
+    (item: { id: string; source: string }) => [item.id, item.source]),
+  [[secondId, 'picooc_mini_lite'], [id, 'picooc_mini_lite']]);
+  const weight = (await app.inject({ url: api + '/weight?year=2027', headers })).json();
+  assert.equal(weight.today.kilograms, 72.35);
+  assert.ok(weight.days.some((row: { date: string; kilograms: number }) => row.date === '2027-01-01' && row.kilograms === 72.35));
+  assert.equal((await app.inject({ method: 'PUT', url: history + '/' + id, headers,
+    payload: { kilograms: 72.50, measuredAt: payload.measuredAt, version: 1 } })).statusCode, 200);
+  assert.equal((await app.inject({ method: 'DELETE', url: history + '/' + id, headers,
+    payload: { version: 2 } })).statusCode, 204);
+  assert.equal((await submit(payload)).statusCode, 200);
+  const deleted = await pool.query('SELECT id FROM planner_weight_measurement WHERE id=$1', [id]);
+  assert.equal(deleted.rowCount, 0);
 });

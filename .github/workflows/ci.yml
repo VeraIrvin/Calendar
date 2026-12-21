@@ -33,6 +33,9 @@ jobs:
       - name: Check release gating and rollback
         run: python3 -B -m unittest discover -s deploy -p 'test_*.py'
 
+      - name: Check PICOOC BLE decoding and delivery
+        run: python3 -B -m unittest discover -s integrations/picooc
+
       - name: Validate Compose and test database access
         shell: bash
         run: |

@@ -16,10 +16,11 @@ import { expandSeries, registerSeries } from './series.js';
 import { registerGoals } from './goals.js';
 import { registerEmotions } from './emotions.js';
 import { readCycle, registerCycle } from './cycle.js';
-import { registerWeight } from './weight.js';
+import { picoocEndpoint, registerPicoocIngest, registerWeight } from './weight.js';
 import { healthEndpoint, registerHealthIngest } from './health-steps.js';
 
 const prefix = '/calendar/api/v1';
+const deviceIngestRoutes = new Set([prefix + healthEndpoint, prefix + picoocEndpoint]);
 const cookieName = 'planner_session';
 const sessionSeconds = 30 * 24 * 60 * 60;
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -85,8 +86,10 @@ const invalid = (reply: FastifyReply, message = 'Проверь данные и 
 const conflict = (reply: FastifyReply) =>
   reply.code(409).send({ message: 'Запись уже изменилась. Открой её заново.' });
 
-export async function buildApp({ origin, originAliases = [], web = false, log = false, now = Temporal.Now.instant }: {
+export async function buildApp({ origin, originAliases = [], web = false, log = false, now = Temporal.Now.instant,
+  picoocTokenDigest = process.env.PLANNER_PICOOC_TOKEN_SHA256 }: {
   origin: string; originAliases?: string[]; web?: boolean; log?: boolean; now?: () => Temporal.Instant;
+  picoocTokenDigest?: string;
 }) {
   const app = Fastify({ logger: log, bodyLimit: 16_384 });
   const allowedOrigins = new Set([origin, ...originAliases]);
@@ -120,7 +123,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
       reply.header('Cache-Control', 'no-store');
       if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method) &&
           !allowedOrigins.has(request.headers.origin ?? '') &&
-          !(request.method === 'POST' && request.routeOptions.url === prefix + healthEndpoint)) {
+          !(request.method === 'POST' && deviceIngestRoutes.has(request.routeOptions.url ?? ''))) {
         return reply.code(403).send({ message: 'Запрос с неизвестного адреса.' });
       }
     });
@@ -178,6 +181,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
     });
 
     await registerHealthIngest(api);
+    await registerPicoocIngest(api, now, picoocTokenDigest);
     await api.register(async calendar => {
       const currentDay = () => now().toZonedDateTimeISO(zone).toPlainDate();
       calendar.addHook('preHandler', async (request, reply) => {

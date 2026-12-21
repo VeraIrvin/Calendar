@@ -1,0 +1,29 @@
+[Unit]
+Description=PICOOC Mini Lite to Tracker
+After=bluetooth.service time-set.target
+Wants=bluetooth.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=picooc-tracker
+EnvironmentFile=/etc/picooc-tracker/config
+LoadCredential=tracker-token:/etc/picooc-tracker/tracker-token
+ExecStart=/usr/bin/python3 -B /opt/picooc-tracker/service.py
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=30
+LogNamespace=picooc-tracker
+
+[Install]
+WantedBy=multi-user.target
