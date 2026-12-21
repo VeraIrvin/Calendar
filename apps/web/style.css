@@ -140,6 +140,10 @@ h1 { font-size: clamp(24px, 4vw, 39px); letter-spacing: -.055em; line-height: 1.
 .day-picker-grid [aria-current=date] { text-decoration: underline; text-underline-offset: 3px; }
 .day-picker-grid [aria-pressed=true] { background: var(--ink); color: white; }
 .health-setup p { overflow-wrap: anywhere; }
+.settings-content .settings-health { min-height: 48px; justify-content: space-between; text-align: left; white-space: normal; }
+.settings-health span { min-width: 0; overflow-wrap: anywhere; }
+.settings-health small { display: block; margin-top: 2px; color: var(--muted); font-weight: 500; }
+.settings-health svg { flex: none; }
 .goal-history span { color: var(--muted); }
 .activity-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin: 0; }
 .activity-totals > div { background: var(--soft); padding: 8px; overflow-wrap: anywhere; }
@@ -227,6 +231,8 @@ input[type=date], input[type=time] { min-width: 0; }
   .workspace { padding: 19px 6px 24px; }
   .site-bar { min-height: 53px; padding: 7px 12px; }
   .profile { gap: 3px; }
+  .profile .new-event { min-width: 0; white-space: normal; line-height: 1.15; }
+  .profile .new-event svg { flex: none; }
   .schedule-slot { font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
   .schedule-full { font-size: 10px; }
   .weekday-row span { padding-inline: 4px; }
@@ -268,7 +274,7 @@ input[type=date], input[type=time] { min-width: 0; }
   .site-bar .brand { gap: 4px; font-size: 16px; }
   .profile .icon { width: 32px; }
   .page-header h1 { font-size: clamp(18px, 5.7vw, 20px); }
-  .new-event svg { display: none; }
-  .primary.new-event { font-size: 12px; padding-inline: 5px; }
+  .primary.new-event { width: 36px; padding: 0; flex: none; }
+  .primary.new-event span { display: none; }
   .palette-intensity .event-marker { display: none; }
 }

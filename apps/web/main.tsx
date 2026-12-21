@@ -7,6 +7,7 @@ import { eventLabel, today } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
 import { cycleEmoji, cycleLabels } from '../../packages/domain/cycle.js';
 import type { CycleBand } from '../../packages/domain/cycle.js';
+import { SettingsButton } from './settings.js';
 import { api, ApiError, description } from './api.js';
 import { Editor, EventMarker, weekdays } from './editor.js';
 import { MonthGrid, entriesForDay, unavailableOn } from './month-grid.js';
@@ -176,8 +177,11 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
     <header className="site-bar">
       <Brand />
       <div className="profile">
-        <button className="primary new-event" onClick={() => setEditor({})}><Plus size={17} /> Новое событие</button>
+        <button className="primary new-event" aria-label="Новое событие" title="Новое событие" onClick={() => setEditor({})}>
+          <Plus size={17} aria-hidden="true" /><span>Новое событие</span>
+        </button>
         <a className="icon section-link" href="/tracker" aria-label="Трекер целей" title="Трекер целей"><Mountain size={17} /></a>
+        <SettingsButton unauthorized={signedOut} />
         <LogoutButton signedOut={signedOut} onError={setError} />
       </div>
     </header>

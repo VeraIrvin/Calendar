@@ -4,6 +4,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { day, today } from '../../packages/domain/calendar.js';
 import { goalYear } from '../../packages/domain/goals.js';
 import { Brand, LogoutButton } from './calendar-header.js';
+import { SettingsButton } from './settings.js';
 import { GoalManager } from './goal-manager.js';
 import { MoneyBlock } from './money.js';
 import { HabitsGarden } from './habits-garden.js';
@@ -122,6 +123,7 @@ export function Tracker({ signedOut }: { signedOut: () => void }) {
       <div className="profile">
         <button type="button" className="primary" aria-haspopup="dialog" onClick={() => setManager(true)}>Цели</button>
         <a className="icon section-link" href="/calendar/" aria-label="Календарь" title="Календарь"><CalendarDays size={17} /></a>
+        <SettingsButton unauthorized={signedOut} />
         <LogoutButton signedOut={signedOut} onError={setError} />
       </div>
     </header>

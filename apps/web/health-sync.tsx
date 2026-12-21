@@ -39,7 +39,7 @@ export function HealthSyncDialog({ goal, close, changed, unauthorized }: {
   const endpoint = credentials && new URL(credentials.endpoint, window.location.origin).href;
   const setup = endpoint && 'com.HealthExport://automation?' + new URLSearchParams({
     url: endpoint, name: 'Calendar — шаги', datatype: 'healthMetrics', format: 'json', exportversion: 'v2',
-    metrics: 'Step Count', aggregatedata: 'true', interval: 'days', syncinterval: 'hours', syncquantity: '1',
+    metrics: 'Step Count', aggregatedata: 'true', interval: 'days', period: 'none', syncinterval: 'hours', syncquantity: '1',
   }).toString().replaceAll('+', '%20');
   return <Dialog close={() => { if (!busy) close(); }}>
     <div className="dialog-heading">
@@ -48,7 +48,8 @@ export function HealthSyncDialog({ goal, close, changed, unauthorized }: {
     </div>
     <div className="editor health-setup">
       {credentials && setup ? <>
-        <p>Открой настройку на iPhone в Health Auto Export, добавь заголовок Authorization и включи автоматизацию. Затем запусти первый экспорт.</p>
+        <p>Открой настройку в Health Auto Export на iPhone, добавь заголовок Authorization и включи автоматизацию. Для проверки запусти первый экспорт вручную.</p>
+        <p>Настройка запрашивает выгрузку раз в час. iPhone отправляет суточные итоги за сегодня и вчера.</p>
         <a className="secondary section-link" href={setup}>Открыть настройку на iPhone</a>
         <label>Authorization<input readOnly value={'Bearer ' + credentials.token} onFocus={event => event.currentTarget.select()} /></label>
       </> : connected ?
