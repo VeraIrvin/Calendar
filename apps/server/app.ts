@@ -232,7 +232,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
       await registerSeries(calendar);
       await registerEmotions(calendar);
       await registerCycle(calendar, currentDay);
-      await registerWeight(calendar, currentDay);
+      await registerWeight(calendar, now);
       await registerGoals(calendar, currentDay);
     });
   }, { prefix });

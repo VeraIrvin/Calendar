@@ -1,13 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { Scale } from 'lucide-react';
+import { Scale, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
 import { api, ApiError, description } from './api.js';
+import { zone } from '../../packages/domain/calendar.js';
+import { Dialog } from './dialog.js';
 import { TrackerYearNav } from './year-grid.js';
 import './weight.css';
 
 type WeightDay = { date: string; kilograms: number };
 type WeightResult = { today: { date: string; kilograms: number | null }; days: WeightDay[] };
+type Measurement = {
+  id: string; measuredAt: string; kilograms: number; source: 'manual' | 'picooc_mini_lite' | null; version: number;
+};
 const format = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+const displayTime = new Intl.DateTimeFormat('ru-RU', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' });
 const monthLabels = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек'];
 
 function WeightChart({ year, days }: { year: number; days: WeightDay[] }) {
@@ -92,9 +98,12 @@ export function WeightBlock({ initialYear, current, unauthorized }: {
   initialYear: number; current: Temporal.PlainDate; unauthorized: () => void;
 }) {
   const [year, setYear] = useState(initialYear);
-  const [accepted, setAccepted] = useState<{ year: number; data: WeightResult }>();
+  const [accepted, setAccepted] = useState<{ year: number; data: WeightResult; measurements: Measurement[] }>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [editing, setEditing] = useState<Measurement | null>();
+  const historyButton = useRef<HTMLButtonElement>(null);
   const currentKey = current.toString();
 
   useEffect(() => {
@@ -105,9 +114,12 @@ export function WeightBlock({ initialYear, current, unauthorized }: {
       const controller = new AbortController();
       pending = controller;
       try {
-        const data = await api<WeightResult>('/weight?year=' + year, 'GET', undefined, controller.signal);
+        const [data, history] = await Promise.all([
+          api<WeightResult>('/weight?year=' + year, 'GET', undefined, controller.signal),
+          api<{ measurements: Measurement[] }>('/weight/measurements?year=' + year, 'GET', undefined, controller.signal),
+        ]);
         if (!controller.signal.aborted) {
-          setAccepted({ year, data });
+          setAccepted({ year, data, measurements: history.measurements });
           setError('');
         }
       } catch (failure) {
@@ -128,12 +140,23 @@ export function WeightBlock({ initialYear, current, unauthorized }: {
 
   const today = accepted?.data.today.date === currentKey ? accepted.data.today.kilograms : null;
   const days = accepted?.year === year ? accepted.data.days : undefined;
+  const measurements = accepted?.year === year ? accepted.measurements : undefined;
+  const moveYear = (direction: number) => { setError(''); setYear(value => value + direction); };
+  const closeHistory = () => {
+    setHistoryOpen(false);
+    requestAnimationFrame(() => historyButton.current?.focus());
+  };
+  const retryMessage = error && <p className="error" role="alert">{error} <button type="button" className="text-button"
+    onClick={() => { setError(''); setRetry(value => value + 1); }}>Повторить</button></p>;
 
   return <section className="money-block weight-block" aria-labelledby="weight-heading">
     <div className="money-cards">
       <section className="money-card weight-card">
         <header className="weight-heading">
-          <span className="weight-icon"><Scale size={20} aria-hidden="true" /></span>
+          <button ref={historyButton} type="button" className="weight-icon" aria-haspopup="dialog"
+            aria-label="История взвешиваний" title="История взвешиваний" onClick={() => setHistoryOpen(true)}>
+            <Scale size={20} aria-hidden="true" />
+          </button>
           <div>
             <h2 id="weight-heading">Вес</h2>
             <p>{current.toLocaleString('ru-RU', { day: 'numeric', month: 'long' })}</p>
@@ -150,13 +173,122 @@ export function WeightBlock({ initialYear, current, unauthorized }: {
       <section className="money-card weight-card" aria-label="Динамика веса">
         <header className="weight-chart-heading">
           <h2>Динамика веса</h2>
-          <TrackerYearNav year={year} label="Вес" move={direction => { setError(''); setYear(value => value + direction); }} />
+          <TrackerYearNav year={year} label="Вес" move={moveYear} />
         </header>
         {days?.length ? <WeightChart year={year} days={days} /> :
           <p className="weight-empty">{days ? 'За этот год пока нет замеров.' : error ? 'График недоступен.' : 'Загружаем замеры…'}</p>}
       </section>
     </div>
-    {error && <p className="error" role="alert">{error} <button type="button" className="text-button"
-      onClick={() => { setError(''); setRetry(value => value + 1); }}>Повторить</button></p>}
+    {historyOpen && editing === undefined && <Dialog close={closeHistory}>
+      <header className="dialog-heading">
+        <h2 id="dialog-title">История взвешиваний</h2>
+        <button type="button" className="icon" aria-label="Закрыть" onClick={closeHistory}><X size={20} /></button>
+      </header>
+      <div className="editor weight-history">
+        <div className="weight-chart-heading">
+          <TrackerYearNav year={year} label="История взвешиваний" move={moveYear} />
+          <button type="button" className="text-button" onClick={() => setEditing(null)}>Добавить замер</button>
+        </div>
+        {measurements?.length ? <WeightHistory measurements={measurements} edit={setEditing} /> :
+          measurements ? <p>За этот год пока нет замеров.</p> : !error && <p role="status">Загружаем замеры…</p>}
+        {retryMessage}
+      </div>
+    </Dialog>}
+    {editing !== undefined && <WeightEditor item={editing} close={() => setEditing(undefined)} unauthorized={unauthorized}
+      saved={date => {
+        setEditing(undefined);
+        if (date) setYear(Temporal.PlainDate.from(date).year);
+        setRetry(value => value + 1);
+      }} />}
+    {!historyOpen && retryMessage}
   </section>;
+}
+
+function WeightHistory({ measurements, edit }: { measurements: Measurement[]; edit: (item: Measurement) => void }) {
+  const dated = measurements.map(item => ({
+    item,
+    date: Temporal.Instant.from(item.measuredAt).toZonedDateTimeISO(zone).toPlainDate().toString(),
+  }));
+  const totals = new Map<string, { count: number; minimum: number }>();
+  for (const { item, date } of dated) {
+    const total = totals.get(date);
+    if (total) {
+      total.count++;
+      total.minimum = Math.min(total.minimum, item.kilograms);
+    } else {
+      totals.set(date, { count: 1, minimum: item.kilograms });
+    }
+  }
+  return <ul>
+    {dated.map(({ item, date }) => {
+      const time = displayTime.format(new Date(item.measuredAt));
+      const total = totals.get(date);
+      return <li key={item.id}>
+        <div><time dateTime={item.measuredAt}>{time}</time>
+          {item.source === 'picooc_mini_lite' && <small>Picooc Mini Lite</small>}</div>
+        <div><strong>{format.format(item.kilograms)} кг</strong>
+          {total && total.count > 1 && total.minimum === item.kilograms && <small>Минимум за день</small>}</div>
+        <button type="button" className="text-button" onClick={() => edit(item)}
+          aria-label={`Изменить замер за ${time}`}>Изменить</button>
+      </li>;
+    })}
+  </ul>;
+}
+
+function WeightEditor({ item, close, saved, unauthorized }: {
+  item: Measurement | null; close: () => void; saved: (date?: string) => void; unauthorized: () => void;
+}) {
+  const initialTime = (item ? Temporal.Instant.from(item.measuredAt) : Temporal.Now.instant())
+    .toZonedDateTimeISO(zone).toPlainDateTime().toString({ smallestUnit: 'second' });
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [error, setError] = useState('');
+  const endpoint = '/weight/measurements' + (item ? '/' + item.id : '');
+
+  async function submit(method: string, fields: unknown) {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api<{ date: string } | undefined>(endpoint, method, fields);
+      saved(result?.date);
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) unauthorized();
+      else setError(description(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Dialog close={() => { if (!busy) close(); }}>
+    <form className="weight-editor" onSubmit={event => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      const localTime = String(fields.get('measuredAt'));
+      const measuredAt = item && Temporal.PlainDateTime.compare(localTime, initialTime) === 0 ? item.measuredAt :
+        Temporal.PlainDateTime.from(localTime).toZonedDateTime(zone).toInstant().toString();
+      void submit(item ? 'PUT' : 'POST', {
+        kilograms: Number(fields.get('kilograms')), measuredAt, ...(item && { version: item.version }),
+      });
+    }}>
+      <h2 id="dialog-title">{item ? 'Изменить замер' : 'Добавить замер'}</h2>
+      {confirmDelete && item ? <>
+        <p>Удалить этот замер из истории?</p>
+        <div className="weight-editor-actions">
+          <button type="button" disabled={busy} onClick={() => setConfirmDelete(false)}>Назад</button>
+          <button type="button" disabled={busy} onClick={() => void submit('DELETE', { version: item.version })}>Удалить</button>
+        </div>
+      </> : <>
+        <label>Вес, кг<input name="kilograms" type="number" step="0.01" min="0.01" max="9999.99"
+          defaultValue={item?.kilograms} required disabled={busy} /></label>
+        <label>Дата и время (Москва)<input name="measuredAt" type="datetime-local" step="1"
+          defaultValue={initialTime} min="1900-01-01T00:00" max="9999-12-31T23:59:59" required disabled={busy} /></label>
+        <div className="weight-editor-actions">
+          {item && <button type="button" disabled={busy} onClick={() => setConfirmDelete(true)}>Удалить</button>}
+          <button type="button" disabled={busy} onClick={close}>Отмена</button>
+          <button type="submit" disabled={busy}>Сохранить</button>
+        </div>
+      </>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </form>
+  </Dialog>;
 }

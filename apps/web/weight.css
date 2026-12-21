@@ -6,8 +6,9 @@
 .weight-heading p { margin-top: 3px; color: #607786; font-size: 13px; }
 .weight-icon {
   display: grid; place-items: center; width: 39px; height: 39px;
-  color: #387fac; background: #e3f1fa; border-radius: 12px;
+  color: #387fac; background: #e3f1fa; border: 0; border-radius: 12px; padding: 0; flex: none;
 }
+.weight-icon:hover { background: #d3eaf8; }
 .weight-display {
   display: grid; place-items: center; flex: 1; min-height: 235px; padding: 18px;
   border-radius: 18px; background: linear-gradient(180deg, #f3f9fd, #dceef8);
@@ -34,3 +35,13 @@
 .weight-screen small { font-size: 11px; }
 .weight-chart { display: block; width: 100%; height: 235px; border-radius: 18px; background: #f7fbfe; }
 .weight-empty { flex: 1; min-height: 235px; display: grid; place-items: center; border-radius: 18px; background: #f7fbfe; color: #607786; font-size: 14px; }
+.weight-history ul { list-style: none; padding: 0; margin: 0; }
+.weight-history li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center; gap: 8px; padding: 9px 0; border-top: 1px solid #dae6ee;
+}
+.weight-history strong { white-space: nowrap; }
+.weight-history small { display: block; color: #607786; }
+.weight-editor { display: grid; gap: 12px; }
+.weight-editor label { display: grid; gap: 4px; }
+.weight-editor-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }

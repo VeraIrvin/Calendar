@@ -237,6 +237,14 @@ const migrations = [`
     kilograms numeric(6,2) NOT NULL CHECK (kilograms > 0)
   );
   CREATE INDEX planner_weight_date_idx ON planner_weight_measurement(recorded_on);
+`, `
+  ALTER TABLE planner_weight_measurement
+    ADD COLUMN source text CHECK (source IN ('manual', 'picooc_mini_lite')),
+    ADD COLUMN version integer NOT NULL DEFAULT 1;
+  CREATE TABLE planner_picooc_receipt (
+    id uuid PRIMARY KEY,
+    digest text NOT NULL
+  );
 `];
 
 export async function migrate() {
