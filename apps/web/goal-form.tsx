@@ -41,6 +41,7 @@ export function GoalForm({ initialDate, entry, close, saved, unauthorized, stale
   const [ending, setEnding] = useState(false);
   const [lastDay, setLastDay] = useState(() => entry && entry.startsOn > initialDate ? entry.startsOn : initialDate);
   const money = !entry && draft.kind === 'entries';
+  const steps = draft.kind === 'daily';
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -50,7 +51,7 @@ export function GoalForm({ initialDate, entry, close, saved, unauthorized, stale
       routine: draft.kind === 'habit' ? draft.routine : null,
     };
     const target = money && amount.trim() ? { period: 'month', from: draft.startsOn, amount: amount.trim().replace(',', '.') } :
-      !money && plan && draft.kind !== 'emotion' ? { period, from: entry ? from : draft.startsOn, amount: pause ? null : amount.trim().replace(',', '.') } : undefined;
+      !money && plan && draft.kind !== 'emotion' ? { period: steps ? 'day' : period, from: entry ? from : draft.startsOn, amount: pause ? null : amount.trim().replace(',', '.') } : undefined;
     const result = goalWrite.safeParse({ goal, target });
     if (!result.success) { setError(result.error.issues[0]?.message ?? 'Проверь поля цели.'); return; }
     setBusy(true);
@@ -154,12 +155,12 @@ export function GoalForm({ initialDate, entry, close, saved, unauthorized, stale
       </label>}
       {plan && <div className="editor-panel">
         <div className="form-grid">
-          <label>Период
+          {!steps && <label>Период
             <select value={period} onChange={event => setPeriod(event.target.value as GoalTarget['period'])}>
               {goalPeriods.map(item => <option key={item} value={item}>{periodLabels[item]}</option>)}
             </select>
-          </label>
-          {!pause && <label>Норма<input required inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} /></label>}
+          </label>}
+          {!pause && <label>{steps ? 'Шагов в день' : 'Норма'}<input required inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} /></label>}
         </div>
         {entry && <>
           <label>Действует с<input type="date" required min={draft.startsOn}

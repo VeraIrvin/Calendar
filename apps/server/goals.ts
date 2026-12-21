@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { Temporal } from '@js-temporal/polyfill';
 import { day, month } from '../../packages/domain/calendar.js';
 import { annualTarget, goalProgress, goalWrite, goalYear, moneyProgress } from '../../packages/domain/goals.js';
-import type { Goal, GoalFact, GoalTarget, WeeklyHabit } from '../../packages/domain/goals.js';
+import type { Goal, GoalFact, GoalTarget, StepsGoal, WeeklyHabit } from '../../packages/domain/goals.js';
 import { pool, transaction } from './db.js';
 import { registerGoalActivity } from './goal-activity.js';
 import { registerHealthManagement } from './health-steps.js';
@@ -12,8 +12,10 @@ import { registerHealthManagement } from './health-steps.js';
 const create = goalWrite.safeExtend({ id: z.uuid(), year: goalYear });
 const update = goalWrite.safeExtend({ version: z.number().int().positive() });
 const identifier = z.object({ id: z.uuid() });
+const yearQuery = z.string().regex(/^\d{4}$/).transform(Number).pipe(goalYear);
+const stepsQuery = z.object({ year: yearQuery }).strict();
 const periodQuery = z.object({
-  year: z.string().regex(/^\d{4}$/).transform(Number).pipe(goalYear).optional(), month: month.optional(), date: day.optional(),
+  year: yearQuery.optional(), month: month.optional(), date: day.optional(),
 }).strict().refine(value => !!value.month !== !!value.year);
 const tracking = z.object({ version: z.number().int().positive(), stopsOn: day.nullable() }).strict();
 const habitWeek = z.object({ week: day }).strict();
@@ -37,11 +39,60 @@ async function writeTarget(client: PoolClient, id: string, target: GoalTarget) {
   `, [id, target.period, target.from, target.amount]);
 }
 
+async function readGoalFacts(client: PoolClient, ids: string[], first: string, last: string) {
+  const { rows: facts } = await client.query<GoalFact>(`
+    SELECT goal_id AS id, to_char(recorded_on,'YYYY-MM-DD') AS date,
+      sum(amount)::numeric(24,2)::text AS amount, coalesce(bool_or(status='done'),false) AS done
+    FROM (
+      SELECT goal_id, recorded_on, status, amount FROM planner_goal_activity
+      WHERE goal_id = ANY($1::uuid[]) AND recorded_on BETWEEN $2 AND $3
+      UNION ALL
+      SELECT h.goal_id, h.recorded_on, NULL, h.steps FROM planner_goal_health_step h
+      WHERE h.goal_id = ANY($1::uuid[]) AND h.recorded_on BETWEEN $2 AND $3
+        AND NOT EXISTS (SELECT 1 FROM planner_goal_activity a
+          WHERE a.goal_id=h.goal_id AND a.recorded_on=h.recorded_on AND a.kind='daily')
+    ) facts GROUP BY goal_id, recorded_on ORDER BY recorded_on
+  `, [ids, first, last]);
+  const byGoal = new Map<string, GoalFact[]>();
+  for (const fact of facts) {
+    const group = byGoal.get(fact.id) ?? [];
+    group.push(fact);
+    byGoal.set(fact.id, group);
+  }
+  return byGoal;
+}
+
 export async function registerGoals(app: FastifyInstance, currentDay: () => Temporal.PlainDate) {
   app.get('/goals/catalog', async () => {
     const { rows } = await pool.query<Goal>(
       `SELECT ${columns} FROM planner_goal g ORDER BY g.starts_on, g.title, g.id`);
     return { goals: rows };
+  });
+
+  app.get('/goals/steps', async (request, reply) => {
+    const query = stepsQuery.safeParse(request.query);
+    if (!query.success) return invalid(reply, 'Выбери год.');
+    const first = `${query.data.year}-01-01`;
+    const last = `${query.data.year}-12-31`;
+    const today = currentDay().toString();
+    return transaction(async client => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const { rows } = await client.query<Goal>(`SELECT ${columns} FROM planner_goal g
+        WHERE g.kind='daily' AND g.starts_on <= $2 AND (g.stops_on IS NULL OR g.stops_on > $1)
+        ORDER BY g.starts_on, g.title, g.id`, [first, last]);
+      const byGoal = await readGoalFacts(client, rows.map(goal => goal.id), first, today < last ? today : last);
+      const goals: StepsGoal[] = rows.map(goal => {
+        const { id, title, startsOn, stopsOn, targets } = goal;
+        const facts = byGoal.get(id) ?? [];
+        return {
+          id, title, startsOn, stopsOn,
+          targets: targets.filter(target => target.period === 'day' && target.from <= last),
+          days: Object.fromEntries(facts.flatMap(({ date, amount }) => amount === null ? [] : [[date, Number(amount)]])),
+          annual: goalProgress(goal, facts, first, last, today).amount ?? 0,
+        };
+      });
+      return { goals };
+    });
   });
 
   app.get('/goals/habits', async (request, reply) => {
@@ -85,25 +136,7 @@ export async function registerGoals(app: FastifyInstance, currentDay: () => Temp
       if (!month) return { goals: rows };
       const monthStart = Temporal.PlainDate.from(month + '-01');
       const monthEnd = monthStart.with({ day: monthStart.daysInMonth }).toString();
-      const { rows: facts } = await client.query<GoalFact>(`
-        SELECT goal_id AS id, to_char(recorded_on,'YYYY-MM-DD') AS date,
-          sum(amount)::numeric(24,2)::text AS amount, coalesce(bool_or(status='done'),false) AS done
-        FROM (
-          SELECT goal_id, recorded_on, status, amount FROM planner_goal_activity
-          WHERE goal_id = ANY($1::uuid[]) AND recorded_on BETWEEN $2 AND $3
-          UNION ALL
-          SELECT h.goal_id, h.recorded_on, NULL, h.steps FROM planner_goal_health_step h
-          WHERE h.goal_id = ANY($1::uuid[]) AND h.recorded_on BETWEEN $2 AND $3
-            AND NOT EXISTS (SELECT 1 FROM planner_goal_activity a
-              WHERE a.goal_id=h.goal_id AND a.recorded_on=h.recorded_on AND a.kind='daily')
-        ) facts GROUP BY goal_id, recorded_on ORDER BY recorded_on
-      `, [rows.map(goal => goal.id), first, last]);
-      const byGoal = new Map<string, GoalFact[]>();
-      for (const fact of facts) {
-        const group = byGoal.get(fact.id) ?? [];
-        group.push(fact);
-        byGoal.set(fact.id, group);
-      }
+      const byGoal = await readGoalFacts(client, rows.map(goal => goal.id), first, last);
       return {
         goals: rows.filter(goal => goal.startsOn <= monthEnd && (!goal.stopsOn || goal.stopsOn > monthStart.toString()))
           .map(goal => ({ ...goal, progress: goalProgress(goal, byGoal.get(goal.id) ?? [], monthStart.toString(), monthEnd, actualDate) })),

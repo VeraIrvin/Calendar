@@ -52,7 +52,7 @@
   min-width: 0; padding: clamp(14px, 2.5vw, 24px); border: 1px solid #dde7e5; border-radius: 22px;
   background: #fff; box-shadow: 0 7px 25px #3e697610;
 }
-.money-card h2 { font: 600 clamp(21px, 2.4vw, 29px)/1.08 Georgia, serif; letter-spacing: -.025em; }
+.money-card h2 { font: 600 clamp(21px, 2.4vw, 29px)/1.08 var(--tracker-display-font); letter-spacing: -.025em; }
 .money-jar-card { display: flex; flex-direction: column; gap: 13px; }
 .money-card-heading { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 8px; }
 .money-card-controls { display: flex; align-items: center; gap: 4px; }

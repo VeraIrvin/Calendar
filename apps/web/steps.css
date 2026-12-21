@@ -1,0 +1,34 @@
+.steps-block { width: min(calc(100% - 4px), 1254px); margin: 0 auto 32px; color: #23332d; }
+.steps-stage { display: grid; grid-template-columns: 42px minmax(0, 1fr) 42px; align-items: center; gap: 10px; }
+.steps-stage > .nav { width: 100%; padding: 0; background: var(--soft); }
+.steps-inset { margin-inline: 52px; }
+.steps-scene {
+  --steps-padding: clamp(12px, 2.4vw, 26px);
+  position: relative; overflow: hidden; border-radius: 22px;
+  background: linear-gradient(175deg, #e0eff7, #e6f4ec);
+}
+.steps-totals { padding: var(--steps-padding) var(--steps-padding) 0; }
+.steps-daily { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 8px; line-height: 1; }
+.steps-daily strong { color: #182924; font: 650 clamp(30px, 4.6vw, 57px)/1.08 var(--tracker-display-font); letter-spacing: -.025em; }
+.steps-daily span { color: #607270; font-size: clamp(13px, 2vw, 20px); font-weight: 500; }
+.steps-annual { margin-top: 7px; color: #607270; font-size: clamp(12px, 1.6vw, 15px); }
+.steps-annual strong { margin-left: 4px; color: #254239; font-weight: 650; }
+.steps-date-controls {
+  position: absolute; right: var(--steps-padding); bottom: var(--steps-padding);
+  display: flex; align-items: center; gap: 5px;
+}
+.steps-date-controls .steps-back-current { width: 30px; height: 30px; background: #edf6f1; color: #23332d; border-radius: 8px; }
+.steps-date-controls .steps-back-current:hover { background: #cceee0; }
+.steps-date { display: grid; gap: 4px; text-align: right; white-space: nowrap; font-size: clamp(13px, 1.9vw, 19px); }
+.steps-date span { color: #607270; font-size: .85em; }
+.steps-trail { display: block; width: 100%; height: clamp(145px, 22vw, 255px); }
+.steps-note { margin-top: 7px; color: #607270; font-size: 13px; }
+.steps-goal { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; font-size: 13px; }
+.steps-goal select { min-height: 34px; width: auto; max-width: 100%; }
+
+@media (max-width: 680px) {
+  .steps-block { width: calc(100% - 8px); }
+  .steps-stage { grid-template-columns: 28px minmax(0, 1fr) 28px; gap: 3px; }
+  .steps-inset { margin-inline: 31px; }
+  .steps-scene { border-radius: 14px; }
+}

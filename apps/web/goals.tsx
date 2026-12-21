@@ -7,6 +7,7 @@ import { Brand, LogoutButton } from './calendar-header.js';
 import { GoalManager } from './goal-manager.js';
 import { MoneyBlock } from './money.js';
 import { HabitsGarden } from './habits-garden.js';
+import { StepsBlock } from './steps.js';
 
 function YearPicker({ year, choose }: { year: number; choose: (value: number) => void }) {
   const [open, setOpen] = useState(false);
@@ -83,6 +84,10 @@ export function Tracker({ signedOut }: { signedOut: () => void }) {
     function syncDate() {
       const actual = today();
       setCurrent(previous => previous.equals(actual) ? previous : actual);
+      const params = new URLSearchParams(window.location.search);
+      if (!params.has('year') && !params.has('date')) {
+        setStart(previous => previous.year === actual.year ? previous : actual);
+      }
     }
     function restoreYear() {
       setStart(readStart(today()));
@@ -127,6 +132,8 @@ export function Tracker({ signedOut }: { signedOut: () => void }) {
       <MoneyBlock key={'money-' + start.toString()} start={start} current={current} revision={revision} unauthorized={signedOut}
         goToCurrentYear={() => selectYear(current.year)} />
       <HabitsGarden key={'habits-' + start.toString()} start={start} current={current} revision={revision} unauthorized={signedOut}
+        goToCurrentYear={() => selectYear(current.year)} />
+      <StepsBlock key={'steps-' + start.toString()} start={start} current={current} revision={revision} unauthorized={signedOut}
         goToCurrentYear={() => selectYear(current.year)} />
       {manager && <GoalManager initialDate={(start.year === current.year ? current : start).toString()}
         close={() => setManager(false)} unauthorized={signedOut} changed={() => setRevision(value => value + 1)} />}

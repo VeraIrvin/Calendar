@@ -3,7 +3,7 @@
 .garden-stage > .nav { width: 100%; padding: 0; background: var(--soft); }
 .garden-actions { margin-inline: 52px; }
 .garden-heading { position: absolute; top: clamp(13px, 4%, 25px); left: clamp(12px, 3%, 31px); max-width: calc(100% - 85px); z-index: 1; pointer-events: none; }
-.garden-heading h2 { font: 650 clamp(20px, 2.4vw, 29px)/1.08 Georgia, serif; letter-spacing: -.025em; }
+.garden-heading h2 { font: 650 clamp(20px, 2.4vw, 29px)/1.08 var(--tracker-display-font); letter-spacing: -.025em; }
 .garden-heading .garden-back-current {
   pointer-events: auto; width: 30px; height: 30px; margin-top: 5px;
   background: #f7fcffb8; color: #23332d; border-radius: 8px;

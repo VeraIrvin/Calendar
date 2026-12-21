@@ -564,7 +564,7 @@ test('goal activity records habits, one daily value and separate contributions',
 test('Apple Health imports only authorized daily step totals and preserves manual corrections', async t => {
   assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
   await migrate();
-  const app = await buildApp({ origin });
+  const app = await buildApp({ origin, now: () => Temporal.Instant.from('2027-01-15T10:00:00Z') });
   const goalId = randomUUID();
   t.after(async () => {
     await pool.query('DELETE FROM planner_goal WHERE id=$1', [goalId]);
@@ -575,7 +575,10 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   assert.equal(login.statusCode, 200);
   const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
   const goal = { title: 'Steps', kind: 'daily', startsOn: '2027-01-03', color: 'blue', emoji: null, unit: 'шаги', routine: null };
-  const added = await app.inject({ method: 'POST', url: api + '/goals', headers, payload: { id: goalId, year: 2027, goal } });
+  const target = { period: 'day', from: '2027-01-03', amount: '8000' };
+  const path = api + '/goals/steps?year=2027';
+  assert.equal((await app.inject({ url: path })).statusCode, 401);
+  const added = await app.inject({ method: 'POST', url: api + '/goals', headers, payload: { id: goalId, year: 2027, goal, target } });
   assert.equal(added.statusCode, 201);
   const settings = api + '/goals/' + goalId + '/apple-health';
   const setup = await app.inject({ method: 'POST', url: settings, headers, payload: {} });
@@ -612,6 +615,16 @@ test('Apple Health imports only authorized daily step totals and preserves manua
     payload: { id: randomUUID(), activity: { kind: 'daily', date: day.date, amount: '9100' } } });
   assert.equal(manual.statusCode, 201);
   assert.equal((await read()).steps, 9100);
+  const other = await upload({ days: [{ ...initial, date: '2027-01-08', steps: 5200 }] });
+  assert.equal(other.statusCode, 200, other.body);
+  const future = await upload({ days: [{ ...initial, date: '2027-01-16', steps: 3000 }] });
+  assert.equal(future.statusCode, 200, future.body);
+  const steps = await app.inject({ url: path, headers });
+  assert.equal(steps.statusCode, 200, steps.body);
+  const result = steps.json().goals.find((item: { id: string }) => item.id === goalId);
+  assert.deepEqual(result.days, { '2027-01-08': 5200, '2027-01-09': 9100 });
+  assert.deepEqual(result.targets, [{ ...target, amount: '8000.00' }]);
+  assert.equal(result.annual, 14300);
   assert.equal((await app.inject({ method: 'DELETE', url: settings, headers })).statusCode, 204);
   assert.equal((await upload(exportBody)).statusCode, 401);
   assert.equal((await read()).steps, 9100);

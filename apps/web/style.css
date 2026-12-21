@@ -116,7 +116,7 @@ h1 { font-size: clamp(24px, 4vw, 39px); letter-spacing: -.055em; line-height: 1.
 .agenda-item { flex: 1; min-width: 0; display: grid; grid-template-columns: 19px 98px minmax(0,1fr); align-items: center; gap: 8px; padding: 10px 3px; overflow-wrap: anywhere; }
 .text-button:hover { background: var(--soft); }
 .agenda-item small { color: var(--muted); font-variant-numeric: tabular-nums; }
-.tracker-workspace { --tracker-scene-height: clamp(280px, 38vw, 460px); }
+.tracker-workspace { --tracker-display-font: Georgia, serif; --tracker-scene-height: clamp(280px, 38vw, 460px); }
 .tracker-workspace .tracker-heading { padding-bottom: 0; }
 .tracker-year-picker { position: relative; }
 .tracker-year-list { position: absolute; z-index: 6; top: 100%; left: 0; width: 194px; padding: 6px; border: 1px solid var(--line); background: white; box-shadow: 0 6px 18px #0002; }

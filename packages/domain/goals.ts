@@ -42,6 +42,10 @@ export type SavingsMonth = { month: string; amount: number; target: number | nul
 export type MoneyGoal = Pick<Goal, 'id' | 'title' | 'unit' | 'startsOn' | 'stopsOn'> & {
   amount: number; target: number | null; months: SavingsMonth[];
 };
+export type StepsGoal = Pick<Goal, 'id' | 'title' | 'startsOn' | 'stopsOn' | 'targets'> & {
+  days: Partial<Record<string, number>>;
+  annual: number;
+};
 export type MonthlyGoal = Goal & { progress: GoalProgress };
 
 export function activeGoalOn(goal: Pick<Goal, 'startsOn' | 'stopsOn'>, date: string) {
