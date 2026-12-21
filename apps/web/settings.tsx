@@ -4,13 +4,19 @@ import type { Goal } from '../../packages/domain/goals.js';
 import { api, ApiError, description } from './api.js';
 import { Dialog } from './dialog.js';
 import { HealthSyncDialog } from './health-sync.js';
+import { CalendarSettingsDialog } from './calendar-settings.js';
 
-export function SettingsButton({ unauthorized }: { unauthorized: () => void }) {
+export function SettingsButton({ unauthorized, calendarChanged }: {
+  unauthorized: () => void; calendarChanged?: () => void;
+}) {
   const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
   return <>
     <button type="button" className="icon section-link" aria-label="Настройки" title="Настройки"
       aria-haspopup="dialog" onClick={() => setOpen(true)}><Settings size={17} aria-hidden="true" /></button>
-    {open && <SettingsDialog close={() => setOpen(false)} unauthorized={unauthorized} />}
+    {open && (calendarChanged
+      ? <CalendarSettingsDialog close={close} changed={calendarChanged} unauthorized={unauthorized} />
+      : <SettingsDialog close={close} unauthorized={unauthorized} />)}
   </>;
 }
 

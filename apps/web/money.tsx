@@ -38,7 +38,7 @@ function location(value: number): CSSProperties {
   return { left: (x * 100) + '%', top: (y * 100) + '%' };
 }
 
-function MountainTrail() {
+function MountainTrail({ progress }: { progress: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const node = canvas.current;
@@ -65,12 +65,25 @@ function MountainTrail() {
       context.lineWidth = width < 600 ? 1.5 : 2;
       context.strokeStyle = '#fff';
       context.stroke();
+      if (progress > 0) {
+        context.beginPath();
+        const segments = Math.ceil(progress * 100);
+        for (let index = 0; index <= segments; index++) {
+          const { x, y } = point(progress * index / segments);
+          if (!index) context.moveTo(x * width, y * height);
+          else context.lineTo(x * width, y * height);
+        }
+        context.setLineDash([]);
+        context.lineWidth = width < 600 ? 3.5 : 6;
+        context.strokeStyle = '#238e76';
+        context.stroke();
+      }
     }
     const observer = new ResizeObserver(draw);
     observer.observe(node);
     draw();
     return () => observer.disconnect();
-  }, []);
+  }, [progress]);
   return <canvas ref={canvas} className="money-trail" aria-hidden="true" />;
 }
 
@@ -78,7 +91,7 @@ function SavingsMountain({ goal, year, currentMonth, unit }: { goal: MoneyGoal; 
   const annual = percent(goal);
   const position = fill(goal) / 100;
   return <section className="money-mountain" aria-label="Годовой путь накоплений">
-    <MountainTrail />
+    <MountainTrail progress={position} />
     <div className="money-mountain-badge" title={goal.target ? rubles(goal.amount, unit) + ' из ' + rubles(goal.target, unit) : undefined}>
       <Mountain size={17} aria-hidden="true" />
       {annual === null ? rubles(goal.amount, unit) + ' за год' : percentLabel(annual) + ' пути'}

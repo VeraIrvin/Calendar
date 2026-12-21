@@ -107,12 +107,12 @@ export function MonthGrid({ month, selected, current, entries, cycle, selectedCe
     const dateAt = (x: number, y: number) => placement ? calendarDayAt(x, y) ?? key : key;
     const Chip = markersOnly ? 'span' : 'button';
     const attributes = markersOnly ? { 'aria-hidden': true } : {
-      type: 'button' as const, title: eventTooltip(item), 'aria-label': item.title ? undefined : eventLabel(item),
+      type: 'button' as const, title: eventTooltip(item), 'aria-label': header || !item.title ? eventLabel(item) : undefined,
     };
     return <Chip key={item.id} className={placement ? `event-chip period-strip ${item.color} intensity-${item.intensity ?? 'normal'}`
-      : header ? 'event-chip cell-money' : 'event-chip'}
+      : header ? 'event-chip cell-marker' : 'event-chip'}
       {...attributes} style={placement}
-      onPointerDown={event => drag.start(event, item, dateAt(event.clientX, event.clientY))}
+      onPointerDown={event => { if (!item.calendarMarker) drag.start(event, item, dateAt(event.clientX, event.clientY)); }}
       onPointerMove={drag.track} onPointerUp={event => drag.finish(event, true)}
       onPointerCancel={drag.finish} onLostPointerCapture={drag.finish} onContextMenu={event => event.preventDefault()}
       onClick={event => {
@@ -151,7 +151,8 @@ export function MonthGrid({ month, selected, current, entries, cycle, selectedCe
             const key = keys[index];
             const items = entriesForDay(entries, key);
             const money = items.find(item => item.kind === 'note' && !item.title && (item.series?.emoji ?? item.emoji) === '💰');
-            const single = items.filter(item => item.kind !== 'period' && item !== money);
+            const birthdays = items.filter(item => item.calendarMarker === 'birthday');
+            const single = items.filter(item => item.kind !== 'period' && item !== money && item.calendarMarker !== 'birthday');
             const dayPeriods = weekPeriods.filter(({ entry }) => entry.date <= key && entry.endDate >= key);
             const visibleLanes = dayPeriods.reduce((count, { lane }) =>
               lane < periodCapacity ? Math.max(count, lane + 1) : count, 0);
@@ -175,8 +176,9 @@ export function MonthGrid({ month, selected, current, entries, cycle, selectedCe
                   ref={key === selected ? selectedCell : undefined}
                   aria-label={`${label}, событий: ${items.length}${unavailable ? ', недоступна' : ''}${cycleNote ? ', ' + cycleNote : ''}`}
                   aria-pressed={key === selected} aria-current={key === current ? 'date' : undefined} onClick={() => chooseDay(date)}>{date.day}</button>
-                {(money || compactCycle) && <div className="calendar-day-markers">
+                {(money || birthdays.length > 0 || compactCycle) && <div className="calendar-day-markers">
                   {compactCycle && <span className="cycle-calendar-indicator" aria-hidden="true">{cycleEmoji(compactCycle.kind)}</span>}
+                  {birthdays[0] && eventButton(birthdays[0], key, undefined, true)}
                   {money && eventButton(money, key, undefined, true)}
                 </div>}
               </div>

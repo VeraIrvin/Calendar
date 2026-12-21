@@ -68,6 +68,7 @@ export const seriesInput = recurrenceInput.safeExtend({ event: seriesEventInput,
 export type SeriesInput = z.infer<typeof seriesInput>;
 export type Entry = Omit<EventInput, 'endDate'> & {
   id: string; version: number; endDate: string;
+  calendarMarker?: 'payday' | 'birthday';
   series?: { id: string; originalDate: string; weekdays: number[]; weekInterval: number; monthDays?: number[];
     weekendToFriday?: boolean; emoji: string | null };
 };

@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useRef, useState } from 'react';
+import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChevronDown, ChevronLeft, ChevronRight, Mountain, Pencil, Plus, X } from 'lucide-react';
@@ -18,7 +18,7 @@ import { Tracker } from './goals.js';
 import { Schedule } from './schedule.js';
 import './style.css';
 
-const clock = (event: Entry) => event.kind === 'timed' ? `${event.startTime}–${event.endTime}` : event.kind === 'period' ? 'Период' : 'Без времени';
+const clock = (event: Entry) => event.kind === 'timed' ? `${event.startTime}–${event.endTime}` : 'Период';
 type Drop = { entry: Entry; source: string; target: string; copyId: string };
 
 function Login({ signedIn }: { signedIn: (user: string) => void }) {
@@ -66,10 +66,15 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
   const [editor, setEditor] = useState<{ entry?: Entry } | null>(null);
   const [picker, setPicker] = useState(false);
   const [mobileDay, setMobileDay] = useState(false);
+  const [todayFocus, setTodayFocus] = useState(0);
   const moving = useRef(false);
   const details = useRef<HTMLElement>(null);
   const selectedCell = useRef<HTMLButtonElement>(null);
   const active = Temporal.PlainDate.from(selected);
+
+  useLayoutEffect(() => {
+    if (todayFocus) selectedCell.current?.focus({ preventScroll: true });
+  }, [todayFocus]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -181,7 +186,7 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
           <Plus size={17} aria-hidden="true" /><span>Новое событие</span>
         </button>
         <a className="icon section-link" href="/tracker" aria-label="Трекер целей" title="Трекер целей"><Mountain size={17} /></a>
-        <SettingsButton unauthorized={signedOut} />
+        <SettingsButton unauthorized={signedOut} calendarChanged={() => setRevision(value => value + 1)} />
         <LogoutButton signedOut={signedOut} onError={setError} />
       </div>
     </header>
@@ -192,7 +197,12 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
         </button></h1>
         <div className="navigation">
           <button className="icon nav" aria-label="Предыдущий месяц" onClick={() => shift(-1)}><ChevronLeft size={18} /></button>
-          <button className="secondary today" onClick={() => select(today())}>Сегодня</button>
+          <button className="secondary today" onClick={() => {
+            const date = today();
+            setCurrent(date);
+            select(date);
+            setTodayFocus(value => value + 1);
+          }}>Сегодня</button>
           <button className="icon nav" aria-label="Следующий месяц" onClick={() => shift(1)}><ChevronRight size={18} /></button>
         </div>
       </header>
@@ -228,10 +238,11 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
               <li key={item.id}>
                 <div className="agenda-item">
                   <EventMarker color={item.color} emoji={item.series?.emoji ?? item.emoji} intensity={item.intensity} />
-                  <small>{clock(item)}</small><b>{item.title}</b>
+                  {item.kind !== 'note' && <small>{clock(item)}</small>}
+                  <b>{item.title}</b>
                 </div>
-                <button className="icon agenda-edit" onClick={() => setEditor({ entry: item })}
-                  aria-label={`Изменить «${eventLabel(item)}»`} title="Изменить"><Pencil size={17} /></button>
+                {!item.calendarMarker && <button className="icon agenda-edit" onClick={() => setEditor({ entry: item })}
+                  aria-label={`Изменить «${eventLabel(item)}»`} title="Изменить"><Pencil size={17} /></button>}
               </li>)}</ul> : <p className="empty">Свободный день</p>}
         </section>
       </div>

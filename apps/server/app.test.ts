@@ -267,6 +267,55 @@ test('monthly series use selected dates, skip missing dates and support unnamed 
   assert.deepEqual((await entries('2027-04')).map(item => item.date), ['2027-04-07', '2027-04-14', '2027-04-21', '2027-04-28']);
 });
 
+test('calendar settings replace legacy paydays and add private birthday notes', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const app = await buildApp({ origin, now: () => Temporal.Instant.from('2026-12-21T12:00:00Z') });
+  const seriesId = randomUUID();
+  let birthdayId: string | undefined;
+  t.after(async () => {
+    if (birthdayId) await pool.query('DELETE FROM planner_birthday WHERE id=$1', [birthdayId]);
+    await pool.query('DELETE FROM planner_calendar_preferences WHERE id=1');
+    await pool.query('DELETE FROM planner_series WHERE id=$1', [seriesId]);
+    await app.close();
+  });
+  const settings = api + '/calendar-settings';
+  assert.equal((await app.inject({ url: settings })).statusCode, 401);
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  assert.equal(login.statusCode, 200);
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const readMonth = async (year: number) => {
+    const response = await app.inject({ url: api + `/months/${year}-12`, headers });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json().entries as Entry[];
+  };
+  const previous = await app.inject({ method: 'POST', url: api + '/series', headers, payload: {
+    id: seriesId, event: { title: '', kind: 'note', date: '2026-12-05', color: 'green' },
+    marker: { color: 'green', emoji: '💰' }, monthDays: [5, 20], weekendToFriday: true,
+  } });
+  assert.equal(previous.statusCode, 201);
+  assert.deepEqual((await readMonth(2026)).filter(entry => entry.series?.id === seriesId).map(entry => entry.date),
+    ['2026-12-04', '2026-12-18']);
+  const paydays = await app.inject({ method: 'PUT', url: settings + '/paydays', headers, payload: { days: [12, 13] } });
+  assert.equal(paydays.statusCode, 200, paydays.body);
+  const birthdays = settings + '/birthdays';
+  const invalid = await app.inject({ method: 'POST', url: birthdays, headers, payload: { name: 'Ира', month: 2, day: 30 } });
+  assert.equal(invalid.statusCode, 400);
+  const birthday = await app.inject({ method: 'POST', url: birthdays, headers, payload: { name: 'Ира', month: 12, day: 11 } });
+  assert.equal(birthday.statusCode, 201, birthday.body);
+  birthdayId = birthday.json().id;
+  const entries = await readMonth(2026);
+  assert.ok(entries.every(entry => entry.series?.id !== seriesId));
+  assert.deepEqual(entries.filter(entry => entry.calendarMarker && entry.date.startsWith('2026-12')).map(
+    ({ date, kind, emoji, title, startTime }) => [date, kind, emoji, title, startTime]),
+  [['2026-12-11', 'note', '💰', '', undefined], ['2026-12-11', 'note', '🎂', 'День рождения Ира', undefined]]);
+  assert.ok((await readMonth(2027)).some(entry => entry.calendarMarker === 'birthday' && entry.date === '2027-12-11'));
+  const guest = await app.inject({ url: api + '/public/schedule?month=2026-12' });
+  assert.equal(guest.statusCode, 200);
+  assert.doesNotMatch(guest.body, /Ира|🎂|💰/u);
+});
+
 test('monthly emoji notes move Saturday and Sunday to the preceding Friday', async t => {
   assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
   await migrate();

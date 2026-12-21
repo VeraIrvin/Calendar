@@ -150,7 +150,7 @@ export function Schedule() {
                   <span className="schedule-cell-slots" aria-hidden="true">
                     {availability.allDay ? <span className="schedule-slot schedule-full">Недоступно</span> :
                       intervals.map(({ start, end }) => <span className="schedule-slot" key={start}>
-                        <span>{start}</span><span>–{end}</span>
+                        <span className="chip-time">{start}</span><span className="chip-time">–{end}</span>
                       </span>)}
                     {remaining > 0 && <span className="overflow-count">+{remaining}</span>}
                   </span>

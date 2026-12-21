@@ -245,6 +245,17 @@ const migrations = [`
     id uuid PRIMARY KEY,
     digest text NOT NULL
   );
+`, `
+  CREATE TABLE planner_calendar_preferences (
+    id integer PRIMARY KEY CHECK (id = 1),
+    payday_days integer[] NOT NULL
+  );
+  CREATE TABLE planner_birthday (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name text NOT NULL,
+    month smallint NOT NULL,
+    day smallint NOT NULL
+  );
 `];
 
 export async function migrate() {

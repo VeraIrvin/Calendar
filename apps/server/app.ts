@@ -18,6 +18,7 @@ import { registerEmotions } from './emotions.js';
 import { readCycle, registerCycle } from './cycle.js';
 import { picoocEndpoint, registerPicoocIngest, registerWeight } from './weight.js';
 import { healthEndpoint, registerHealthIngest } from './health-steps.js';
+import { registerCalendarSettings, withCalendarMarkers } from './calendar-settings.js';
 
 const prefix = '/calendar/api/v1';
 const deviceIngestRoutes = new Set([prefix + healthEndpoint, prefix + picoocEndpoint]);
@@ -193,7 +194,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
         const dates = monthGrid(input.data.month);
         const first = dates[0].toString();
         const last = dates.at(-1)!.toString();
-        const entries = await calendarEntries(first, last);
+        const entries = await withCalendarMarkers(await calendarEntries(first, last), first, last);
         entries.sort((a, b) => a.date.localeCompare(b.date) ||
           (a.startTime ?? '').localeCompare(b.startTime ?? '') || a.title.localeCompare(b.title, 'ru') ||
           a.id.localeCompare(b.id));
@@ -234,6 +235,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
         return deleted.rowCount ? reply.code(204).send() : conflict(reply);
       });
       await registerSeries(calendar);
+      await registerCalendarSettings(calendar);
       await registerEmotions(calendar);
       await registerCycle(calendar, currentDay);
       await registerWeight(calendar, now);
