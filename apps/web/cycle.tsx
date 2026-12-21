@@ -61,8 +61,8 @@ export function CycleBlock({ initialYear, current, unauthorized }: {
 
   return <section className="emotions-block cycle-block" id="tracker-cycle" aria-labelledby="cycle-heading">
     <header className="emotions-heading">
-      <h2 id="cycle-heading">Менструация</h2>
-      <TrackerYearNav year={year} label="Менструация" move={move} />
+      <h2 id="cycle-heading">Цикл</h2>
+      <TrackerYearNav year={year} label="Цикл" move={move} />
     </header>
     {error && <p className="error" role="alert">{error} <button type="button" className="text-button"
       onClick={() => { setError(''); setRevision(value => value + 1); }}>Повторить</button></p>}
