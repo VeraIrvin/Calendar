@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Droplet } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
 import { day, today } from '../../packages/domain/calendar.js';
 import { goalYear } from '../../packages/domain/goals.js';
@@ -9,6 +9,7 @@ import { MoneyBlock } from './money.js';
 import { HabitsGarden } from './habits-garden.js';
 import { StepsBlock } from './steps.js';
 import { EmotionsBlock } from './emotions.js';
+import { CycleBlock } from './cycle.js';
 
 function YearPicker({ year, choose }: { year: number; choose: (value: number) => void }) {
   const [open, setOpen] = useState(false);
@@ -78,6 +79,7 @@ export function Tracker({ signedOut }: { signedOut: () => void }) {
   const [current, setCurrent] = useState(today);
   const [start, setStart] = useState(() => readStart(current));
   const [manager, setManager] = useState(false);
+  const [cycleOpen, setCycleOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
 
@@ -137,6 +139,13 @@ export function Tracker({ signedOut }: { signedOut: () => void }) {
       <StepsBlock key={'steps-' + start.toString()} start={start} current={current} revision={revision} unauthorized={signedOut}
         goToCurrentYear={() => selectYear(current.year)} />
       <EmotionsBlock key={start.year} initialYear={start.year} current={current} unauthorized={signedOut} />
+      <div className="cycle-controls">
+        <button type="button" className="icon cycle-toggle" aria-label="Менструация" title="Менструация"
+          aria-expanded={cycleOpen} aria-controls={cycleOpen ? 'tracker-cycle' : undefined} onClick={() => setCycleOpen(value => !value)}>
+          <Droplet size={18} aria-hidden="true" />
+        </button>
+      </div>
+      {cycleOpen && <CycleBlock key={'cycle-' + start.year} initialYear={start.year} current={current} unauthorized={signedOut} />}
       {manager && <GoalManager initialDate={(start.year === current.year ? current : start).toString()}
         close={() => setManager(false)} unauthorized={signedOut} changed={() => setRevision(value => value + 1)} />}
     </main>

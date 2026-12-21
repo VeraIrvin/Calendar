@@ -15,6 +15,7 @@ import { pool, transaction } from './db.js';
 import { expandSeries, registerSeries } from './series.js';
 import { registerGoals } from './goals.js';
 import { registerEmotions } from './emotions.js';
+import { readCycle, registerCycle } from './cycle.js';
 import { healthEndpoint, registerHealthIngest } from './health-steps.js';
 
 const prefix = '/calendar/api/v1';
@@ -177,6 +178,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
 
     await registerHealthIngest(api);
     await api.register(async calendar => {
+      const currentDay = () => now().toZonedDateTimeISO(zone).toPlainDate();
       calendar.addHook('preHandler', async (request, reply) => {
         if (!await session(request)) return reply.code(401).send({ message: 'Войди, чтобы открыть календарь.' });
       });
@@ -190,7 +192,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
         entries.sort((a, b) => a.date.localeCompare(b.date) ||
           (a.startTime ?? '').localeCompare(b.startTime ?? '') || a.title.localeCompare(b.title, 'ru') ||
           a.id.localeCompare(b.id));
-        return { entries };
+        return { entries, cycle: await readCycle(first, last, currentDay()) };
       });
       calendar.post('/events', async (request, reply) => {
         const input = createEntry.safeParse(request.body);
@@ -228,7 +230,8 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
       });
       await registerSeries(calendar);
       await registerEmotions(calendar);
-      await registerGoals(calendar, () => now().toZonedDateTimeISO(zone).toPlainDate());
+      await registerCycle(calendar, currentDay);
+      await registerGoals(calendar, currentDay);
     });
   }, { prefix });
 

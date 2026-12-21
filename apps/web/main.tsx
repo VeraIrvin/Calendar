@@ -5,6 +5,8 @@ import { ChevronDown, ChevronLeft, ChevronRight, Mountain, Pencil, Plus, X } fro
 import { Temporal } from '@js-temporal/polyfill';
 import { eventLabel, today } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
+import { cycleEmoji, cycleLabels } from '../../packages/domain/cycle.js';
+import type { CycleBand } from '../../packages/domain/cycle.js';
 import { api, ApiError, description } from './api.js';
 import { Editor, EventMarker, weekdays } from './editor.js';
 import { MonthGrid, entriesForDay, unavailableOn } from './month-grid.js';
@@ -53,6 +55,7 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
   const [selected, setSelected] = useState(() => today().toString());
   const [month, setMonth] = useState(() => today().toString().slice(0, 7));
   const [entries, setEntries] = useState<Entry[]>([]);
+  const [cycle, setCycle] = useState<CycleBand[]>([]);
   const [error, setError] = useState('');
   const [drop, setDrop] = useState<Drop | null>(null);
   const [dropError, setDropError] = useState('');
@@ -71,9 +74,10 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
     const controller = new AbortController();
     async function read() {
       try {
-        const response = await api<{ entries: Entry[] }>('/months/' + month, 'GET', undefined, controller.signal);
+        const response = await api<{ entries: Entry[]; cycle: CycleBand[] }>('/months/' + month, 'GET', undefined, controller.signal);
         if (!controller.signal.aborted) {
           setEntries(response.entries);
+          setCycle(response.cycle);
           setError('');
           setLoading(false);
         }
@@ -191,7 +195,7 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
       <div className="workspace-grid">
         <section className="calendar-card" aria-label="Календарь на месяц">
           <div className="weekday-row">{weekdays.map(name => <span key={name}>{name}</span>)}</div>
-          <MonthGrid month={month} current={current.toString()} selected={selected} entries={entries} selectedCell={selectedCell}
+          <MonthGrid month={month} current={current.toString()} selected={selected} entries={entries} cycle={cycle} selectedCell={selectedCell}
             choose={date => select(date, true)} shift={shift} move={(entry, source, target) => {
               setDropError('');
               setDrop({ entry, source, target, copyId: crypto.randomUUID() });
@@ -213,6 +217,8 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
               }}><X size={19} /></button>
             </div>
           </div>
+          {cycle.filter(band => band.date <= selected && band.endDate >= selected).map(band =>
+            <div key={band.id} className="cycle-day-detail"><span aria-hidden="true">{cycleEmoji(band.kind)}</span>{cycleLabels[band.kind]}</div>)}
           {loading ? <p className="day-status" role="status">Загружаем события…</p> : error ? <p className="day-status">Не удалось обновить день.</p>
             : selectedEntries.length ? <ul className="agenda">{selectedEntries.map(item =>
               <li key={item.id}>

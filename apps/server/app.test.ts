@@ -742,3 +742,55 @@ test('emotion days keep mixed moods private, isolated by year and protected from
   assert.deepEqual((await write([], 1)).json(), { date, emotions: [], version: 2 });
   assert.equal((await write(['Гнев'], 1)).statusCode, 409);
 });
+
+test('cycle marks recalculate private calendar forecasts through the end of windows that start inside the two-month horizon', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const app = await buildApp({ origin, now: () => Temporal.Instant.from('2089-12-21T10:00:00Z') });
+  const marked = ['2089-10-23', '2089-10-24', '2089-10-25', '2089-11-20', '2089-11-21', '2089-11-22',
+    '2089-12-18', '2089-12-19', '2089-12-20'];
+  const historical = '2089-12-01';
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_cycle_ovulation_history WHERE starts_on=$1', [historical]);
+    await pool.query('DELETE FROM planner_cycle_day WHERE recorded_on=ANY($1::date[])', [marked]);
+    await app.close();
+  });
+  const route = api + '/cycle';
+  assert.equal((await app.inject({ url: route + '?year=2089' })).statusCode, 401);
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  assert.equal(login.statusCode, 200);
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const write = (date: string, value: boolean) => app.inject({ method: 'PUT', url: route + '/' + date, headers, payload: { marked: value } });
+  for (const date of marked) assert.equal((await write(date, true)).statusCode, 204);
+  assert.equal((await write(marked[0], true)).statusCode, 204);
+  assert.equal((await write('2089-12-22', true)).statusCode, 400);
+
+  await pool.query('INSERT INTO planner_cycle_ovulation_history(starts_on,ends_on) VALUES ($1,$2)', [historical, '2089-12-07']);
+  const past = await app.inject({ url: route + '?year=2089', headers });
+  assert.ok(past.json().bands.some((band: { kind: string; date: string; endDate: string }) =>
+    band.kind === 'ovulationHistory' && band.date === historical && band.endDate === '2089-12-07'));
+  const pastCalendar = await app.inject({ url: api + '/months/2089-12', headers });
+  assert.ok(pastCalendar.json().cycle.some((band: { kind: string }) => band.kind === 'recorded'));
+  assert.ok(pastCalendar.json().cycle.every((band: { kind: string }) => band.kind !== 'ovulationHistory'));
+
+  const next = await app.inject({ url: api + '/months/2090-01', headers });
+  const { cycle } = next.json();
+  assert.ok(cycle.some((band: { kind: string; date: string; endDate: string }) =>
+    band.kind === 'ovulationForecast' && band.date === '2089-12-27' && band.endDate === '2090-01-02'));
+  assert.ok(cycle.some((band: { kind: string; date: string }) => band.kind === 'periodForecast' && band.date === '2090-01-15'));
+  const tracking = await app.inject({ url: route + '?year=2090', headers });
+  assert.equal(tracking.statusCode, 200);
+  assert.equal(tracking.json().bands.filter((band: { kind: string }) => band.kind === 'periodForecast').length, 2);
+  assert.ok(tracking.json().bands.every((band: { date: string }) => band.date <= '2090-02-21'));
+  assert.ok(tracking.json().bands.some((band: { kind: string; date: string; endDate: string }) =>
+    band.kind === 'ovulationForecast' && band.date === '2090-02-21' && band.endDate === '2090-02-27'));
+
+  for (const date of marked.slice(-3)) assert.equal((await write(date, false)).statusCode, 204);
+  assert.ok((await app.inject({ url: route + '?year=2090', headers })).json().bands.every(
+    (band: { kind: string }) => band.kind === 'recorded'));
+  const guest = await app.inject({ url: api + '/public/schedule?month=2090-01' });
+  assert.equal(guest.statusCode, 200);
+  assert.equal('cycle' in guest.json(), false);
+  assert.equal(guest.body.includes('ovulationForecast'), false);
+});

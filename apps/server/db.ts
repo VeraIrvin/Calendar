@@ -220,6 +220,15 @@ const migrations = [`
     emotions text[] NOT NULL,
     version integer NOT NULL CHECK (version > 0)
   );
+`, `
+  CREATE TABLE planner_cycle_day (
+    recorded_on date PRIMARY KEY CHECK (extract(year FROM recorded_on) BETWEEN 1900 AND 9999)
+  );
+`, `
+  CREATE TABLE planner_cycle_ovulation_history (
+    starts_on date PRIMARY KEY CHECK (extract(year FROM starts_on) BETWEEN 1900 AND 9999),
+    ends_on date NOT NULL CHECK (ends_on >= starts_on AND extract(year FROM ends_on) <= 9999)
+  );
 `];
 
 export async function migrate() {

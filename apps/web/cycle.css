@@ -1,0 +1,23 @@
+.cycle-controls { display: flex; justify-content: center; margin-bottom: 16px; }
+.emotions-block.cycle-block { margin-bottom: 32px; }
+.cycle-toggle { color: #aa4858; }
+.cycle-toggle[aria-expanded=true] { background: #fae9e9; }
+.cycle-recorded { background: #d96b77; color: #b34250; }
+.cycle-periodForecast { background: #f7dce0; color: #b34250; }
+.cycle-ovulationHistory { background: #81b9dd; }
+.cycle-ovulationForecast { background: #deedf7; color: #3184b4; }
+.cycle-block .emotion-cell[aria-pressed]:hover { border-color: #50665d; }
+.calendar-day-markers { display: flex; align-items: center; gap: 2px; }
+.cycle-calendar-indicator { background: transparent; flex: none; font-size: 11px; }
+.cycle-calendar-strip {
+  display: flex; align-items: center; padding-inline: 5px; margin: 3px 2px 0;
+  background: #fbefef;
+}
+.cycle-calendar-strip.cycle-ovulationForecast { background: #eef6fb; }
+.cycle-calendar-emoji { font-size: 13px; line-height: 1; flex: none; }
+.cycle-day-detail { display: flex; align-items: center; gap: 5px; padding: 5px 8px; color: var(--muted); font-size: 13px; }
+
+@media (max-width: 680px) {
+  .cycle-calendar-strip { margin-inline: 1px; padding-inline: 2px; }
+  .cycle-calendar-emoji { font-size: 11px; }
+}

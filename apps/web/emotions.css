@@ -1,5 +1,5 @@
 .emotions-block {
-  width: min(calc(100% - 108px), 1150px); margin: 0 auto 32px;
+  width: min(calc(100% - 108px), 1150px); margin: 0 auto 12px;
   padding: clamp(12px, 2.8vw, 24px); border: 1px solid #e4e9e7; border-radius: 22px;
   color: #23332d; background: #fff;
 }

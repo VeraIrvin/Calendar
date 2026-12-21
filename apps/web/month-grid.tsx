@@ -3,6 +3,8 @@ import type { CSSProperties, RefObject } from 'react';
 import { Temporal } from '@js-temporal/polyfill';
 import { durationMinutes, eventLabel, monthGrid, visibleEnd } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
+import { cycleEmoji, cycleLabels } from '../../packages/domain/cycle.js';
+import type { CycleBand } from '../../packages/domain/cycle.js';
 import { placePeriods } from './calendar-periods.js';
 import { EventMarker } from './editor.js';
 import { calendarDayAt, useEventDrag } from './event-drag.js';
@@ -26,14 +28,14 @@ export const entriesForDay = (entries: Entry[], day: string) =>
 export const unavailableOn = (entries: Entry[], day: string) =>
   entries.some(({ unavailability }) => unavailability && unavailability.from <= day && day <= unavailability.through);
 
-export function MonthGrid({ month, selected, current, entries, selectedCell, choose, shift, move }: {
-  month: string; selected: string; current: string; entries: Entry[];
+export function MonthGrid({ month, selected, current, entries, cycle, selectedCell, choose, shift, move }: {
+  month: string; selected: string; current: string; entries: Entry[]; cycle: CycleBand[];
   selectedCell: RefObject<HTMLButtonElement | null>; choose: (date: Temporal.PlainDate) => void;
   shift: (months: number) => void; move: (entry: Entry, source: string, target: string) => void;
 }) {
   const days = monthGrid(month);
   const weeks = Array.from({ length: days.length / 7 }, (_, index) => days.slice(index * 7, index * 7 + 7));
-  const periods = placePeriods(entries);
+  const periods = placePeriods([...entries.filter(entry => entry.kind === 'period'), ...cycle]);
   const touch = useRef<{ x: number; y: number } | null>(null);
   const grid = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<string | null>(null);
@@ -162,15 +164,21 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
             const visible = Math.max(0, reserveOverflow ? Math.min(slots, maxWithOverflow) : slots);
             const overflow = Math.max(0, single.length - visible) + hiddenPeriods;
             const unavailable = unavailableOn(items, key);
+            const dayCycle = dayPeriods.flatMap(({ entry, lane }) => 'title' in entry ? [] : [{ entry, lane }]);
+            const cycleNote = dayCycle.map(({ entry }) => cycleLabels[entry.kind]).join(', ');
+            const compactCycle = dayCycle.find(({ lane }) => lane >= periodCapacity)?.entry;
             const label = date.toLocaleString('ru-RU', { day: 'numeric', month: 'long' });
             return <div key={key} data-calendar-day={key} style={{ '--period-lanes': visibleLanes } as CSSProperties}
               className={`day ${key.slice(0, 7) === month ? '' : ' outside'}${drag.preview?.target === key ? ' drop-target' : ''}${unavailable ? ' unavailable' : ''}`}>
               <div className="cell-heading">
                 <button className={`day-number ${key === current ? 'current' : ''}`}
                   ref={key === selected ? selectedCell : undefined}
-                  aria-label={`${label}, событий: ${items.length}${unavailable ? ', недоступна' : ''}`}
+                  aria-label={`${label}, событий: ${items.length}${unavailable ? ', недоступна' : ''}${cycleNote ? ', ' + cycleNote : ''}`}
                   aria-pressed={key === selected} aria-current={key === current ? 'date' : undefined} onClick={() => chooseDay(date)}>{date.day}</button>
-                {money && eventButton(money, key, undefined, true)}
+                {(money || compactCycle) && <div className="calendar-day-markers">
+                  {compactCycle && <span className="cycle-calendar-indicator" aria-hidden="true">{cycleEmoji(compactCycle.kind)}</span>}
+                  {money && eventButton(money, key, undefined, true)}
+                </div>}
               </div>
               <div className="cell-entries">
                 {single.slice(0, visible).map(item => eventButton(item, key))}
@@ -182,7 +190,10 @@ export function MonthGrid({ month, selected, current, entries, selectedCell, cho
             {visiblePeriods.map(({ entry, lane }) => {
               const from = keys.findIndex(key => key >= entry.date);
               const through = keys.findLastIndex(key => key <= entry.endDate);
-              return eventButton(entry, keys[from], { gridColumn: `${from + 1} / ${through + 2}`, gridRow: weekLanes - lane });
+              const position = { gridColumn: `${from + 1} / ${through + 2}`, gridRow: weekLanes - lane };
+              if ('title' in entry) return eventButton(entry, keys[from], position);
+              return <span key={entry.id} className={'cycle-calendar-strip cycle-' + entry.kind} style={position}
+                data-cycle-kind={entry.kind} aria-hidden="true"><span className="cycle-calendar-emoji">{cycleEmoji(entry.kind)}</span></span>;
             })}
           </div>}
         </div>;
