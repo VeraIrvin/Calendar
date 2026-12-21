@@ -89,15 +89,17 @@ export function StepsBlock({ start, current, revision, unauthorized, goToCurrent
         </div>
         <StepTrail progress={progress} />
         <div className="steps-date-controls">
-          {!day.equals(current) && <button type="button" className="icon steps-back-current"
-            aria-label="Вернуться к текущему дню" title="Вернуться к текущему дню" onClick={() => {
-              if (live) setPicked(null);
-              else goToCurrentYear();
-            }}><CornerUpLeft size={17} aria-hidden="true" /></button>}
           <time className="steps-date" dateTime={key}>
-            <strong>{day.toLocaleString('ru-RU', { day: 'numeric', month: 'long' })}</strong>
-            <span>{year}</span>
+            {day.toLocaleString('ru-RU', { day: 'numeric', month: 'long' })}
           </time>
+          <div className="steps-date-year">
+            {!day.equals(current) && <button type="button" className="icon steps-back-current"
+              aria-label="Вернуться к текущему дню" title="Вернуться к текущему дню" onClick={() => {
+                if (live) setPicked(null);
+                else goToCurrentYear();
+              }}><CornerUpLeft size={17} aria-hidden="true" /></button>}
+            <span>{year}</span>
+          </div>
         </div>
       </div>
       <button type="button" className="icon nav" aria-label="Следующий день шагов" disabled={key >= last.toString()}

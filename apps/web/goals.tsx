@@ -8,6 +8,7 @@ import { GoalManager } from './goal-manager.js';
 import { MoneyBlock } from './money.js';
 import { HabitsGarden } from './habits-garden.js';
 import { StepsBlock } from './steps.js';
+import { EmotionsBlock } from './emotions.js';
 
 function YearPicker({ year, choose }: { year: number; choose: (value: number) => void }) {
   const [open, setOpen] = useState(false);
@@ -135,6 +136,7 @@ export function Tracker({ signedOut }: { signedOut: () => void }) {
         goToCurrentYear={() => selectYear(current.year)} />
       <StepsBlock key={'steps-' + start.toString()} start={start} current={current} revision={revision} unauthorized={signedOut}
         goToCurrentYear={() => selectYear(current.year)} />
+      <EmotionsBlock key={start.year} initialYear={start.year} current={current} unauthorized={signedOut} />
       {manager && <GoalManager initialDate={(start.year === current.year ? current : start).toString()}
         close={() => setManager(false)} unauthorized={signedOut} changed={() => setRevision(value => value + 1)} />}
     </main>

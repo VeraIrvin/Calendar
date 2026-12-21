@@ -15,12 +15,13 @@
 .steps-annual strong { margin-left: 4px; color: #254239; font-weight: 650; }
 .steps-date-controls {
   position: absolute; right: var(--steps-padding); bottom: var(--steps-padding);
-  display: flex; align-items: center; gap: 5px;
+  display: grid; justify-items: end; gap: 2px; white-space: nowrap;
+  font-size: clamp(13px, 1.9vw, 19px);
 }
+.steps-date-year { display: flex; align-items: center; gap: clamp(8px, 1.35vw, 18px); color: #607270; font-size: .85em; }
 .steps-date-controls .steps-back-current { width: 30px; height: 30px; background: #edf6f1; color: #23332d; border-radius: 8px; }
 .steps-date-controls .steps-back-current:hover { background: #cceee0; }
-.steps-date { display: grid; gap: 4px; text-align: right; white-space: nowrap; font-size: clamp(13px, 1.9vw, 19px); }
-.steps-date span { color: #607270; font-size: .85em; }
+.steps-date { font-weight: 700; }
 .steps-trail { display: block; width: 100%; height: clamp(145px, 22vw, 255px); }
 .steps-note { margin-top: 7px; color: #607270; font-size: 13px; }
 .steps-goal { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; font-size: 13px; }

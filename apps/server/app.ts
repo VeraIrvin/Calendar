@@ -14,6 +14,7 @@ import { projectSchedule } from '../../packages/domain/schedule.js';
 import { pool, transaction } from './db.js';
 import { expandSeries, registerSeries } from './series.js';
 import { registerGoals } from './goals.js';
+import { registerEmotions } from './emotions.js';
 import { healthEndpoint, registerHealthIngest } from './health-steps.js';
 
 const prefix = '/calendar/api/v1';
@@ -226,6 +227,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
         return deleted.rowCount ? reply.code(204).send() : conflict(reply);
       });
       await registerSeries(calendar);
+      await registerEmotions(calendar);
       await registerGoals(calendar, () => now().toZonedDateTimeISO(zone).toPlainDate());
     });
   }, { prefix });

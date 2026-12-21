@@ -703,3 +703,42 @@ test('monthly tracker carries goals across years, isolates the mountain totals a
     payload: { id: randomUUID(), activity: { kind: 'habit', date: '2025-01-04', status: 'done' } } });
   assert.equal(afterStop.statusCode, 400);
 });
+
+test('emotion days keep mixed moods private, isolated by year and protected from stale writes', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const app = await buildApp({ origin });
+  const date = '2024-02-29';
+  const route = api + '/emotions';
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_emotion_day WHERE recorded_on=$1', [date]);
+    await app.close();
+  });
+  assert.equal((await app.inject({ url: route + '?year=2024' })).statusCode, 401);
+  assert.equal((await app.inject({ method: 'PUT', url: route + '/' + date, headers: { origin }, payload: {
+    emotions: ['Радость'], version: 0,
+  } })).statusCode, 401);
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  assert.equal(login.statusCode, 200);
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const write = (emotions: string[], version: number, selected = date) => app.inject({
+    method: 'PUT', url: route + '/' + selected, headers, payload: { emotions, version },
+  });
+  const read = async (year: number) => {
+    const response = await app.inject({ url: route + '?year=' + year, headers });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json().days.find((item: { date: string }) => item.date === date);
+  };
+  assert.equal((await write(['Радость'], 0, '2023-02-29')).statusCode, 400);
+  assert.equal((await write(['Незнакомая эмоция'], 0)).statusCode, 400);
+  assert.equal((await write(['Радость', 'Радость'], 0)).statusCode, 400);
+  const emotions = ['Радость', 'Восторг', 'Нежность', 'Тревога'];
+  const mixed = await write(emotions, 0);
+  assert.equal(mixed.statusCode, 200, mixed.body);
+  assert.deepEqual(await read(2024), { date, emotions, version: 1 });
+  assert.equal(await read(2025), undefined);
+  assert.equal((await write(['Гнев'], 0)).statusCode, 409);
+  assert.deepEqual((await write([], 1)).json(), { date, emotions: [], version: 2 });
+  assert.equal((await write(['Гнев'], 1)).statusCode, 409);
+});

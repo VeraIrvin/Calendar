@@ -214,6 +214,12 @@ const migrations = [`
       (kind = 'habit' AND status IS NOT NULL AND status IN ('done', 'skipped') AND amount IS NULL)
       OR (kind IN ('daily', 'entries') AND status IS NULL AND amount IS NOT NULL AND (kind = 'entries' OR amount >= 0))
     );
+`, `
+  CREATE TABLE planner_emotion_day (
+    recorded_on date PRIMARY KEY CHECK (extract(year FROM recorded_on) BETWEEN 1900 AND 9999),
+    emotions text[] NOT NULL,
+    version integer NOT NULL CHECK (version > 0)
+  );
 `];
 
 export async function migrate() {
