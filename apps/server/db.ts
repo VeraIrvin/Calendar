@@ -229,6 +229,14 @@ const migrations = [`
     starts_on date PRIMARY KEY CHECK (extract(year FROM starts_on) BETWEEN 1900 AND 9999),
     ends_on date NOT NULL CHECK (ends_on >= starts_on AND extract(year FROM ends_on) <= 9999)
   );
+`, `
+  CREATE TABLE planner_weight_measurement (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    recorded_on date NOT NULL CHECK (extract(year FROM recorded_on) BETWEEN 1900 AND 9999),
+    measured_at timestamptz NOT NULL,
+    kilograms numeric(6,2) NOT NULL CHECK (kilograms > 0)
+  );
+  CREATE INDEX planner_weight_date_idx ON planner_weight_measurement(recorded_on);
 `];
 
 export async function migrate() {

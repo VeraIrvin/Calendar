@@ -606,7 +606,7 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   }
   assert.equal((await read()).steps, 7900);
   const exportBody = { data: { metrics: [{ name: 'step_count', units: 'count', data: [
-    { date: '2027-01-09 00:00:00 +0300', qty: 8800 },
+    { date: '2027-01-09 00:00:00 +0300', qty: 8800, source: 'iPhone' },
   ] }] } };
   const exported = await upload(exportBody);
   assert.equal(exported.statusCode, 200, exported.body);
@@ -793,4 +793,36 @@ test('cycle marks recalculate private calendar forecasts through the end of wind
   assert.equal(guest.statusCode, 200);
   assert.equal('cycle' in guest.json(), false);
   assert.equal(guest.body.includes('ovulationForecast'), false);
+});
+
+test('weight uses the lowest reading per day for both the current display and the selected year', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const app = await buildApp({ origin, now: () => Temporal.Instant.from('2091-02-01T22:00:00Z') });
+  const fixtures = [
+    { date: '2090-10-10', time: '2090-10-10T10:00:00Z', kilograms: 72.8 },
+    { date: '2090-10-10', time: '2090-10-10T12:00:00Z', kilograms: 72.3 },
+    { date: '2091-02-02', time: '2091-02-01T21:15:00Z', kilograms: 69.5 },
+    { date: '2091-02-02', time: '2091-02-01T21:45:00Z', kilograms: 69.9 },
+    { date: '2091-02-03', time: '2091-02-02T21:30:00Z', kilograms: 70 },
+  ].map(item => ({ ...item, id: randomUUID() }));
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_weight_measurement WHERE id=ANY($1::uuid[])', [fixtures.map(item => item.id)]);
+    await app.close();
+  });
+  const route = api + '/weight';
+  assert.equal((await app.inject({ url: route + '?year=2091' })).statusCode, 401);
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  assert.equal(login.statusCode, 200);
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  for (const item of fixtures) await pool.query(`
+    INSERT INTO planner_weight_measurement(id,recorded_on,measured_at,kilograms) VALUES ($1,$2,$3,$4)
+  `, [item.id, item.date, item.time, item.kilograms]);
+  const today = { date: '2091-02-02', kilograms: 69.5 };
+  for (const [year, day] of [[2090, { date: '2090-10-10', kilograms: 72.3 }], [2091, today]] as const) {
+    const response = await app.inject({ url: route + '?year=' + year, headers });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(response.json(), { today, days: [day] });
+  }
 });

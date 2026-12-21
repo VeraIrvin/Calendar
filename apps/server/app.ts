@@ -16,6 +16,7 @@ import { expandSeries, registerSeries } from './series.js';
 import { registerGoals } from './goals.js';
 import { registerEmotions } from './emotions.js';
 import { readCycle, registerCycle } from './cycle.js';
+import { registerWeight } from './weight.js';
 import { healthEndpoint, registerHealthIngest } from './health-steps.js';
 
 const prefix = '/calendar/api/v1';
@@ -231,6 +232,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
       await registerSeries(calendar);
       await registerEmotions(calendar);
       await registerCycle(calendar, currentDay);
+      await registerWeight(calendar, currentDay);
       await registerGoals(calendar, currentDay);
     });
   }, { prefix });

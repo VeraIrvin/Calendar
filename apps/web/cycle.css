@@ -1,7 +1,4 @@
-.cycle-controls { display: flex; justify-content: center; margin-bottom: 16px; }
 .emotions-block.cycle-block { margin-bottom: 32px; }
-.cycle-toggle { color: #aa4858; }
-.cycle-toggle[aria-expanded=true] { background: #fae9e9; }
 .cycle-recorded { background: #d96b77; color: #b34250; }
 .cycle-periodForecast { background: #f7dce0; color: #b34250; }
 .cycle-ovulationHistory { background: #81b9dd; }
