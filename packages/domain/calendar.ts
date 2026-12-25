@@ -1,26 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 
-/** The home time zone. Use zoneAt() for anything the owner reads or writes, because she may be travelling. */
 export const zone = 'Europe/Moscow';
-export const tripsInput = z.array(z.object({
-  from: z.iso.datetime(), until: z.iso.datetime(),
-  zone: z.string().regex(/^[A-Za-z_]+(?:\/[A-Za-z_+-]+)+$/).refine(name => {
-    try { Temporal.Now.zonedDateTimeISO(name); return true; } catch { return false; }
-  }),
-  label: z.string().trim().min(1).max(40),
-}).strict().refine(trip => Date.parse(trip.from) < Date.parse(trip.until)));
-export type Trip = z.infer<typeof tripsInput>[number];
-let trips: Trip[] = [];
-export function setTrips(value: Trip[]) { trips = value; }
-export const listTrips = () => trips;
-const between = (instant: Temporal.Instant, trip: Trip) =>
-  Temporal.Instant.compare(instant, trip.from) >= 0 && Temporal.Instant.compare(instant, trip.until) < 0;
-const tripAt = (instant: Temporal.Instant) => trips.find(trip => between(instant, trip));
-export const zoneAt = (instant: Temporal.Instant) => tripAt(instant)?.zone ?? zone;
-/** The city of the trip, or null at home. */
-export const placeAt = (instant: Temporal.Instant) => tripAt(instant)?.label ?? null;
-export const localTime = (instant: Temporal.Instant) => instant.toZonedDateTimeISO(zoneAt(instant));
 export const colors = ['violet', 'rose', 'pink', 'orange', 'amber', 'green', 'teal', 'blue', 'indigo', 'gray'] as const;
 export type Color = typeof colors[number];
 export const intensities = ['soft', 'normal', 'strong'] as const;
@@ -92,7 +73,7 @@ export type Entry = Omit<EventInput, 'endDate'> & {
     weekendToFriday?: boolean; emoji: string | null };
 };
 export const eventLabel = (entry: Entry) => entry.title || entry.series?.emoji || entry.emoji || 'Событие';
-export const today = () => localTime(Temporal.Now.instant()).toPlainDate();
+export const today = () => Temporal.Now.plainDateISO(zone);
 export const mondayOf = (date: Temporal.PlainDate) => date.subtract({ days: date.dayOfWeek - 1 });
 
 export function monthGrid(value: string) {
@@ -102,16 +83,8 @@ export function monthGrid(value: string) {
   return Array.from({ length: count }, (_, index) => start.add({ days: index }));
 }
 
-/** Reads a wall-clock time in the zone where the owner is at that moment. */
-export function asInstant(date: string, time: string) {
-  const wall = Temporal.PlainDateTime.from(`${date}T${time}`);
-  const home = wall.toZonedDateTime(zone).toInstant();
-  for (const trip of trips) {
-    const away = wall.toZonedDateTime(trip.zone).toInstant();
-    // The clock repeats an hour on the way back. Such times are taken as home time once the trip is over.
-    if (Temporal.Instant.compare(away, trip.from) >= 0 && Temporal.Instant.compare(home, trip.until) < 0) return away.toString();
-  }
-  return home.toString();
+export function asInstant(date: string, localTime: string) {
+  return Temporal.PlainDateTime.from(`${date}T${localTime}`).toZonedDateTime(zone).toInstant().toString();
 }
 
 export function durationMinutes(event: EventInput) {
@@ -121,7 +94,7 @@ export function durationMinutes(event: EventInput) {
 }
 
 export function endAfter(date: string, time: string, minutes: number) {
-  const end = localTime(Temporal.Instant.from(asInstant(date, time)).add({ minutes }));
+  const end = Temporal.PlainDateTime.from(`${date}T${time}`).toZonedDateTime(zone).add({ minutes });
   return { endDate: end.toPlainDate().toString(), endTime: end.toPlainTime().toString({ smallestUnit: 'minute' }) };
 }
 

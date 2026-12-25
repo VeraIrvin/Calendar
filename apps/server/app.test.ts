@@ -10,11 +10,10 @@ import { sendDueDigests } from './telegram-digest.js';
 import { cycleMessage, executeCycleCommand, parseCycleText } from './telegram-cycle.js';
 import { toggleHabit, trackerQuestions } from './telegram-tracker.js';
 import { cycleStatus } from '../../packages/domain/cycle.js';
-import { fromMoscow, groundedTitle } from './telegram-intent.js';
+import { groundedTitle } from './telegram-intent.js';
 import type { Draft } from './telegram-intent.js';
 import { migrate, pool } from './db.js';
-import { asInstant, durationMinutes, endAfter, localTime, monthGrid, placeAt } from '../../packages/domain/calendar.js';
-import { loadTrips } from './trips.js';
+import { asInstant, monthGrid } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
 import { moneyProgress } from '../../packages/domain/goals.js';
 import type { Goal } from '../../packages/domain/goals.js';
@@ -1062,48 +1061,6 @@ test('Telegram events reuse a familiar emoji and color and otherwise keep the su
   const untimed = await executeTelegramCommand(baseId + 3, { ...draft, title: `${word} праздник`, time: null });
   assert.ok(!untimed.clarify && /Добавила/.test(untimed.text), untimed.text);
   assert.equal((await pool.query('SELECT kind FROM planner_event WHERE title=$1', [`${word} праздник`])).rows[0].kind, 'note');
-});
-
-test('a trip switches times to its zone and back at the moment of landing', async t => {
-  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
-  await migrate();
-  const trip = JSON.stringify([{ from: '2093-03-02T10:30:00Z', until: '2093-03-09T13:40:00Z', zone: 'Asia/Tokyo', label: 'Токио' }]);
-  const saved = process.env.PLANNER_TRIPS;
-  process.env.PLANNER_TRIPS = trip;
-  const app = await buildApp({ origin, now: () => Temporal.Instant.from('2093-03-05T16:00:00Z') });
-  const word = 'поездка' + randomUUID().replaceAll('-', '').slice(0, 8);
-  const baseId = Date.now() + 5000;
-  t.after(async () => {
-    if (saved === undefined) delete process.env.PLANNER_TRIPS; else process.env.PLANNER_TRIPS = saved;
-    loadTrips();
-    await pool.query('DELETE FROM planner_event WHERE title LIKE $1', [`%${word}%`]);
-    await pool.query('DELETE FROM planner_telegram_command WHERE update_id BETWEEN $1 AND $2', [baseId, baseId + 9]);
-    await app.close();
-  });
-  const at = (value: string) => Temporal.Instant.from(value);
-  assert.equal(localTime(at('2093-03-05T16:00:00Z')).toPlainDate().toString(), '2093-03-06');
-  assert.deepEqual([placeAt(at('2093-03-09T13:39:59Z')), placeAt(at('2093-03-09T13:40:00Z'))], ['Токио', null]);
-  // Before the trip, during it, on the day of the return after landing, and later.
-  assert.equal(asInstant('2093-03-01', '14:00'), '2093-03-01T11:00:00Z');
-  assert.equal(asInstant('2093-03-05', '14:00'), '2093-03-05T05:00:00Z');
-  assert.equal(asInstant('2093-03-09', '20:00'), '2093-03-09T17:00:00Z');
-  assert.equal(asInstant('2093-03-10', '14:00'), '2093-03-10T11:00:00Z');
-  // The flight home leaves by Tokyo time and lands by Moscow time.
-  assert.deepEqual(endAfter('2093-03-09', '12:00', 640), { endDate: '2093-03-09', endTime: '16:40' });
-  assert.equal(durationMinutes({ title: 'x', kind: 'timed', color: 'blue', date: '2093-03-09', startTime: '12:00', endTime: '16:40' }), 640);
-
-  const draft: Draft = { intent: 'create_event', title: word, date: '2093-03-05', time: '14:00', newDate: null, newTime: null,
-    durationMinutes: null, allDay: false, emoji: '🏦', question: null };
-  assert.match((await executeTelegramCommand(baseId, draft)).text, /14:00–15:00 по Токио/);
-  const { rows: [row] } = await pool.query('SELECT starts_at FROM planner_event WHERE title=$1', [word]);
-  assert.equal(row.starts_at.toISOString(), '2093-03-05T05:00:00.000Z');
-  assert.match((await executeTelegramCommand(baseId + 1, { ...draft, intent: 'agenda' })).text, new RegExp(word + ' · 14:00–15:00'));
-  assert.deepEqual([fromMoscow(draft, 'завтра в 14 по Москве банк').time, fromMoscow(draft, 'банк в 14').time],
-    ['20:00', '14:00']);
-  assert.equal((await app.inject({ url: api + '/auth/session' })).statusCode, 401);
-  loadTrips('');
-  assert.match((await executeTelegramCommand(baseId + 2, { ...draft, intent: 'agenda' })).text, new RegExp(word + ' · 08:00–09:00'));
-  assert.throws(() => loadTrips('[{"zone":"Mars/Base"}]'), /PLANNER_TRIPS/);
 });
 
 test('a rephrased event title is kept and an invented one is not', () => {

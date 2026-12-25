@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { Temporal } from '@js-temporal/polyfill';
-import { asInstant, durationMinutes, endAfter, eventLabel, oneOffInput, placeAt, today, visibleEnd } from '../../packages/domain/calendar.js';
+import { asInstant, durationMinutes, endAfter, eventLabel, oneOffInput, today, visibleEnd } from '../../packages/domain/calendar.js';
 import type { Color, Entry, EventInput } from '../../packages/domain/calendar.js';
 import { withCalendarMarkers } from './calendar-settings.js';
 import { calendarEntries, deleteEvent, insertEvent, readCalendarEntries, updateEvent } from './calendar-store.js';
@@ -21,7 +21,7 @@ export type Answer = { text: string; buttons?: { text: string; callback_data: st
 
 const ask = (text: string): Answer => ({ text, clarify: true });
 const defaultDuration = 60;
-const place = (date: string, time: string) => ` по ${placeAt(Temporal.Instant.from(asInstant(date, time))) ?? 'Москве'}`;
+const moscow = ' по Москве';
 function dateLabel(date: string) {
   const value = Temporal.PlainDate.from(date);
   return value.toLocaleString('ru-RU', { day: 'numeric', month: 'long',
@@ -29,7 +29,7 @@ function dateLabel(date: string) {
 }
 const describe = (event: EventInput) => {
   const end = event.endDate !== event.date && event.endDate ? dateLabel(event.endDate) + ', ' : '';
-  return event.kind === 'timed' ? `${dateLabel(event.date)}, ${event.startTime}–${end}${event.endTime}${place(event.date, event.startTime!)}`
+  return event.kind === 'timed' ? `${dateLabel(event.date)}, ${event.startTime}–${end}${event.endTime}${moscow}`
     : event.kind === 'period' ? `${dateLabel(event.date)} — ${dateLabel(event.endDate ?? event.date)}` : dateLabel(event.date);
 };
 

@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
-import { localTime } from '../../packages/domain/calendar.js';
+import { zone } from '../../packages/domain/calendar.js';
 import { parseTelegramIntent, transcribeTelegramVoice } from './telegram-intent.js';
 import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
 import { executeCycleCommand, parseCycleText } from './telegram-cycle.js';
@@ -108,7 +108,7 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
       followUp = undefined;
       return { text: 'Открывай и отмечай.', keyboard: [[{ text: '💛 Отметить эмоции', web_app: { url } }]] };
     }
-    const sentOn = localTime(Temporal.Instant.fromEpochMilliseconds(message.date * 1000)).toPlainDate();
+    const sentOn = Temporal.Instant.fromEpochMilliseconds(message.date * 1000).toZonedDateTimeISO(zone).toPlainDate();
     const cycle = parseCycleText(text, sentOn, cycleQuestion && cycleQuestion.expires > Date.now() ? cycleQuestion.kind : undefined);
     cycleQuestion = undefined;
     if (cycle) {
