@@ -3,7 +3,9 @@ import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 import { zone } from '../../packages/domain/calendar.js';
 import { parseTelegramIntent, transcribeTelegramVoice } from './telegram-intent.js';
-import { executeTelegramCommand, sendMorningDigest, telegramDecision } from './telegram-calendar.js';
+import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
+import { sendDueDigests } from './telegram-digest.js';
+import { toggleTracker, trackerButton } from './telegram-tracker.js';
 import type { Answer } from './telegram-calendar.js';
 
 const configSchema = z.object({
@@ -36,6 +38,13 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
   const callbackSchema = z.object({
     id: z.string(), from: user, message: z.object({ chat: privateChat }),
     data: z.string().regex(/^(?:save:\d{1,15}:\d{1,8}|(?:skip|undo):\d{1,15})$/),
+  });
+  const trackerCallbackSchema = z.object({
+    id: z.string(), from: user, data: z.string().regex(trackerButton),
+    message: z.object({
+      chat: privateChat, message_id: z.number().int(),
+      reply_markup: z.object({ inline_keyboard: z.array(z.array(z.object({ callback_data: z.string().optional() }))) }),
+    }),
   });
   const updateSchema = z.array(z.object({
     update_id: z.number().int().nonnegative(), message: z.unknown().optional(), callback_query: z.unknown().optional(),
@@ -115,13 +124,13 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
   function send(result: Answer) {
     return telegram('sendMessage', {
       chat_id: chat, text: result.text, protect_content: true,
-      ...(result.buttons ? { reply_markup: { inline_keyboard: [result.buttons] } } : {}),
+      ...(result.buttons || result.keyboard ? { reply_markup: { inline_keyboard: result.keyboard ?? [result.buttons] } } : {}),
     });
   }
 
   async function digestLoop() {
     while (!signal.aborted) {
-      await sendMorningDigest(send).catch(() => console.error('Не удалось отправить утреннюю сводку. Повторим через минуту.'));
+      await sendDueDigests(send).catch(() => console.error('Не удалось отправить сводку. Повторим через минуту.'));
       await delay(60_000 - Date.now() % 60_000, undefined, { signal }).catch(() => undefined);
     }
   }
@@ -142,6 +151,18 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
           if (decision !== 'save' && decision !== 'skip' && decision !== 'undo') continue;
           await telegram('answerCallbackQuery', { callback_query_id: callback.data.id }).catch(() => undefined);
           await send(await telegramDecision(Number(id), decision, revision === undefined ? undefined : Number(revision)));
+          continue;
+        }
+        const mark = trackerCallbackSchema.safeParse(update.callback_query);
+        if (mark.success) {
+          const { id, data, message: source } = mark.data;
+          const shown = source.reply_markup.inline_keyboard.flat().flatMap(button => button.callback_data ?? []);
+          const rows = await toggleTracker(data, shown).catch(() => undefined);
+          const text = rows ? 'Готово' : rows === null ? 'Эта кнопка уже не действует.' : 'Не получилось сохранить. Попробуй ещё раз.';
+          await telegram('answerCallbackQuery', { callback_query_id: id, text }).catch(() => undefined);
+          if (rows) await telegram('editMessageReplyMarkup', {
+            chat_id: chat, message_id: source.message_id, reply_markup: { inline_keyboard: rows },
+          });
           continue;
         }
         const message = messageSchema.safeParse(update.message);

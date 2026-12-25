@@ -33,6 +33,22 @@ function activityError(goal: Pick<Goal, 'kind' | 'startsOn' | 'stopsOn'>, activi
   if (!activeGoalOn(goal, activity.date)) return 'Дата должна попадать в период отслеживания цели.';
 }
 
+export async function markHabit(client: PoolClient, id: string, date: string, done: boolean): Promise<HabitMark | null> {
+  if (!done) {
+    await client.query("DELETE FROM planner_goal_activity WHERE goal_id=$1 AND recorded_on=$2 AND kind='habit'", [id, date]);
+    return null;
+  }
+  const { rows: [mark] } = await client.query<HabitMark>(`
+    INSERT INTO planner_goal_activity(id, goal_id, kind, recorded_on, status)
+    VALUES (gen_random_uuid(),$1,'habit',$2,'done')
+    ON CONFLICT (goal_id, recorded_on) WHERE kind <> 'entries'
+    DO UPDATE SET status='done', version=planner_goal_activity.version +
+      CASE WHEN planner_goal_activity.status='done' THEN 0 ELSE 1 END
+    RETURNING id, version, kind, status, to_char(recorded_on,'YYYY-MM-DD') AS date
+  `, [id, date]);
+  return mark;
+}
+
 export async function registerGoalActivity(app: FastifyInstance, currentDay: () => Temporal.PlainDate) {
   app.put('/goals/:id/habits/:date', async (request, reply) => {
     const params = gardenDate.safeParse(request.params);
@@ -44,18 +60,7 @@ export async function registerGoalActivity(app: FastifyInstance, currentDay: () 
       if (!goal || goal.kind !== 'habit') return { status: 'missing' } as const;
       if (!mondayOf(Temporal.PlainDate.from(date)).equals(mondayOf(currentDay()))) return { status: 'closed' } as const;
       if (!activeGoalOn(goal, date)) return { status: 'inactive' } as const;
-      if (!input.data.done) {
-        await client.query("DELETE FROM planner_goal_activity WHERE goal_id=$1 AND recorded_on=$2 AND kind='habit'", [id, date]);
-        return { status: 'saved', mark: null } as const;
-      }
-      const { rows: [mark] } = await client.query<HabitMark>(`
-        INSERT INTO planner_goal_activity(id, goal_id, kind, recorded_on, status)
-        VALUES (gen_random_uuid(),$1,'habit',$2,'done')
-        ON CONFLICT (goal_id, recorded_on) WHERE kind <> 'entries'
-        DO UPDATE SET status='done', version=planner_goal_activity.version +
-          CASE WHEN planner_goal_activity.status='done' THEN 0 ELSE 1 END
-        RETURNING id, version, kind, status, to_char(recorded_on,'YYYY-MM-DD') AS date
-      `, [id, date]);
+      const mark = await markHabit(client, id, date, input.data.done);
       return { status: 'saved', mark } as const;
     });
     if (result.status === 'missing') return missing(reply);

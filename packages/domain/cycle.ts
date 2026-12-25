@@ -21,7 +21,7 @@ function median(values: number[]) {
   return Math.round((ordered[Math.floor((ordered.length - 1) / 2)] + ordered[Math.floor(ordered.length / 2)]) / 2);
 }
 
-export function cycleBands(days: string[], current: Temporal.PlainDate, history?: CycleRange[]) {
+function periodRuns(days: string[]) {
   const runs: { first: Temporal.PlainDate; last: Temporal.PlainDate }[] = [];
   for (const key of days) {
     const date = Temporal.PlainDate.from(key);
@@ -29,6 +29,46 @@ export function cycleBands(days: string[], current: Temporal.PlainDate, history?
     if (previous?.last.add({ days: 1 }).equals(date)) previous.last = date;
     else runs.push({ first: date, last: date });
   }
+  return runs;
+}
+
+/** Median cycle and period lengths, or null when the marks are too few or too old for a forecast. */
+function estimate(runs: ReturnType<typeof periodRuns>, current: Temporal.PlainDate) {
+  const recent = runs.slice(-7);
+  const latest = recent.at(-1);
+  if (!latest || recent.length < 3 || Temporal.PlainDate.compare(latest.last, current.subtract({ months: 2 })) < 0) return null;
+  const length = median(recent.slice(1).map((run, index) => recent[index].first.until(run.first).days));
+  const duration = median(recent.map(run => run.first.until(run.last).days + 1));
+  return length <= duration ? null : { latest, length, duration };
+}
+
+export type CycleStatus = { day: number } & ({ phase: 'unknown' } | {
+  phase: 'period' | 'follicular' | 'ovulation' | 'luteal' | 'pms' | 'late';
+  phaseDay: number; next: Temporal.PlainDate; daysToNext: number;
+});
+const pmsDays = 7;
+
+export function cycleStatus(days: string[], current: Temporal.PlainDate): CycleStatus | null {
+  const runs = periodRuns(days);
+  const latest = runs.at(-1);
+  if (!latest) return null;
+  const day = latest.first.until(current).days + 1;
+  const forecast = estimate(runs, current);
+  if (!forecast) return { day, phase: 'unknown' };
+  const next = latest.first.add({ days: forecast.length });
+  const daysToNext = current.until(next).days;
+  const periodDays = Math.max(forecast.duration, latest.first.until(latest.last).days + 1);
+  const status = { day, next, daysToNext };
+  if (day <= periodDays) return { ...status, phase: 'period', phaseDay: day };
+  if (daysToNext <= 0) return { ...status, phase: 'late', phaseDay: 1 - daysToNext };
+  if (daysToNext <= pmsDays) return { ...status, phase: 'pms', phaseDay: pmsDays - daysToNext + 1 };
+  if (daysToNext < 13) return { ...status, phase: 'luteal', phaseDay: 13 - daysToNext };
+  if (daysToNext <= 19) return { ...status, phase: 'ovulation', phaseDay: 20 - daysToNext };
+  return { ...status, phase: 'follicular', phaseDay: day - periodDays };
+}
+
+export function cycleBands(days: string[], current: Temporal.PlainDate, history?: CycleRange[]) {
+  const runs = periodRuns(days);
   const result = runs.map(({ first, last }) => band('recorded', first, last));
   const yesterday = current.subtract({ days: 1 });
   function pastWindow(first: Temporal.PlainDate, last: Temporal.PlainDate) {
@@ -48,12 +88,9 @@ export function cycleBands(days: string[], current: Temporal.PlainDate, history?
       pastWindow(Temporal.PlainDate.compare(windowStart, afterPeriod) < 0 ? afterPeriod : windowStart, windowEnd);
     }
   }
-  const recent = runs.slice(-7);
-  const latest = recent.at(-1);
-  if (!latest || recent.length < 3 || Temporal.PlainDate.compare(latest.last, current.subtract({ months: 2 })) < 0) return result;
-  const length = median(recent.slice(1).map((run, index) => recent[index].first.until(run.first).days));
-  const duration = median(recent.map(run => run.first.until(run.last).days + 1));
-  if (length <= duration) return result;
+  const forecastBase = estimate(runs, current);
+  if (!forecastBase) return result;
+  const { latest, length, duration } = forecastBase;
   const horizon = current.add({ months: 2 });
   function forecast(kind: CycleKind, first: Temporal.PlainDate, last: Temporal.PlainDate) {
     if (Temporal.PlainDate.compare(last, current) < 0 || Temporal.PlainDate.compare(first, horizon) > 0) return;

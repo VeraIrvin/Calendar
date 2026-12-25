@@ -4,7 +4,10 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
 import { Temporal } from '@js-temporal/polyfill';
 import { buildApp } from './app.js';
-import { executeTelegramCommand, sendMorningDigest, telegramDecision } from './telegram-calendar.js';
+import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
+import { cycleMessage, sendDueDigests } from './telegram-digest.js';
+import { toggleTracker, trackerQuestions } from './telegram-tracker.js';
+import { cycleStatus } from '../../packages/domain/cycle.js';
 import type { Draft } from './telegram-intent.js';
 import { migrate, pool } from './db.js';
 import { asInstant, monthGrid } from '../../packages/domain/calendar.js';
@@ -1053,11 +1056,60 @@ test('Telegram morning digest goes out once from 9:00 Moscow time and retries af
   const texts: string[] = [];
   const send = async (answer: { text: string }) => { texts.push(answer.text); };
   const at = (value: string) => Temporal.Instant.from(value);
-  assert.equal(await sendMorningDigest(send, at('2092-07-10T05:59:00Z')), false);
-  await assert.rejects(sendMorningDigest(async () => { throw new Error('offline'); }, at('2092-07-10T06:00:00Z')));
-  assert.equal(await sendMorningDigest(send, at('2092-07-10T06:01:00Z')), true);
-  assert.equal(await sendMorningDigest(send, at('2092-07-10T06:02:00Z')), false);
-  assert.equal(await sendMorningDigest(send, at('2092-07-11T09:00:00Z')), false);
+  await sendDueDigests(send, at('2092-07-10T05:59:00Z'));
+  assert.equal(texts.length, 0);
+  await assert.rejects(sendDueDigests(async () => { throw new Error('offline'); }, at('2092-07-10T06:00:00Z')));
+  await sendDueDigests(send, at('2092-07-10T06:01:00Z'));
+  await sendDueDigests(send, at('2092-07-10T06:02:00Z'));
+  await sendDueDigests(send, at('2092-07-11T09:00:00Z'));
   assert.equal(texts.length, 1);
   assert.match(texts[0], /Доброе утро! Сегодня .*10 июля[^]*🏦 Банк · 14:00–15:00/);
+});
+
+test('cycle status names the day and phase and never treats a late period as PMS', () => {
+  const start = Temporal.PlainDate.from('2026-08-01');
+  const marks = [0, 28, 56, 84].flatMap(offset => [0, 1, 2, 3, 4].map(day => start.add({ days: offset + day }).toString()));
+  const last = start.add({ days: 84 });
+  const on = (day: number) => cycleStatus(marks, last.add({ days: day - 1 }))!;
+  const phases = [[1, 'period'], [5, 'period'], [6, 'follicular'], [10, 'ovulation'], [16, 'ovulation'], [17, 'luteal'],
+    [22, 'pms'], [28, 'pms'], [29, 'late'], [33, 'late']] as const;
+  for (const [day, phase] of phases) assert.deepEqual([on(day).day, on(day).phase], [day, phase]);
+  assert.match(cycleMessage(on(22)), /начался ПМС[^]*22-й день[^]*через 7 дней/);
+  assert.match(cycleMessage(on(23)), /бушуют гормоны/);
+  assert.match(cycleMessage(on(29)), /начинаются сегодня/);
+  assert.match(cycleMessage(on(31)), /ожидались 2 дня назад/);
+  assert.equal(cycleStatus([], last), null);
+  assert.equal(cycleStatus(marks.slice(0, 5), start)?.phase, 'unknown');
+});
+
+test('Telegram evening questions cover only empty trackers and toggle marks in place', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const date = Temporal.Now.plainDateISO('Europe/Moscow').toString();
+  const [open, filled] = [randomUUID(), randomUUID()];
+  const before = (await pool.query('DELETE FROM planner_emotion_day WHERE recorded_on=$1 RETURNING emotions, version', [date])).rows[0];
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_goal WHERE id = ANY($1::uuid[])', [[open, filled]]);
+    await pool.query('DELETE FROM planner_emotion_day WHERE recorded_on=$1', [date]);
+    if (before) await pool.query('INSERT INTO planner_emotion_day(recorded_on,emotions,version) VALUES ($1,$2,$3)', [date, before.emotions, before.version]);
+  });
+  for (const id of [open, filled]) await pool.query(
+    "INSERT INTO planner_goal(id,title,kind,year,starts_on,color) VALUES ($1,$2,'habit',$3,$4,'green')", [id, 'Привычка ' + id, Number(date.slice(0, 4)), date]);
+  await pool.query("INSERT INTO planner_goal_activity(id,goal_id,kind,recorded_on,status) VALUES ($1,$2,'habit',$3,'done')", [randomUUID(), filled, date]);
+  const asked = JSON.stringify(await trackerQuestions(date));
+  assert.ok(asked.includes(open) && !asked.includes(filled) && asked.includes(`mood:${date}:joy`));
+
+  const shown = [`habit:${date}:${open}`, `mood:${date}:joy`];
+  assert.ok(shown.every(data => Buffer.byteLength(data) <= 64));
+  const status = async () => (await pool.query('SELECT status FROM planner_goal_activity WHERE goal_id=$1', [open])).rows.map(row => row.status);
+  assert.match(JSON.stringify(await toggleTracker(shown[0], shown)), /✅ Привычка/);
+  assert.deepEqual(await status(), ['done']);
+  await toggleTracker(shown[0], shown);
+  assert.deepEqual(await status(), []);
+  assert.match(JSON.stringify(await toggleTracker(shown[1], shown)), /✅ 😊/);
+  await toggleTracker(`mood:${date}:love`, shown);
+  assert.deepEqual((await pool.query('SELECT emotions FROM planner_emotion_day WHERE recorded_on=$1', [date])).rows[0].emotions, ['Радость', 'Любовь']);
+  assert.ok(!JSON.stringify(await trackerQuestions(date)).includes('mood:'));
+  assert.equal(await toggleTracker('mood:2020-01-01:joy', shown), null);
+  assert.equal(await toggleTracker(`habit:${date}:${randomUUID()}`, shown), null);
 });

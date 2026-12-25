@@ -278,6 +278,11 @@ const migrations = [`
     day date PRIMARY KEY,
     sent_at timestamptz NOT NULL DEFAULT now()
   );
+`, `
+  ALTER TABLE planner_telegram_digest
+    ADD COLUMN kind text NOT NULL DEFAULT 'morning',
+    DROP CONSTRAINT planner_telegram_digest_pkey,
+    ADD PRIMARY KEY (day, kind);
 `];
 
 export async function migrate() {

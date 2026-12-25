@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { Temporal } from '@js-temporal/polyfill';
-import { asInstant, durationMinutes, endAfter, eventLabel, oneOffInput, today, visibleEnd, zone } from '../../packages/domain/calendar.js';
+import { asInstant, durationMinutes, endAfter, eventLabel, oneOffInput, today, visibleEnd } from '../../packages/domain/calendar.js';
 import type { Color, Entry, EventInput } from '../../packages/domain/calendar.js';
 import { withCalendarMarkers } from './calendar-settings.js';
 import { calendarEntries, deleteEvent, insertEvent, readCalendarEntries, updateEvent } from './calendar-store.js';
-import { calendarWrite, pool, transaction } from './db.js';
+import { calendarWrite } from './db.js';
 import { mentions } from './telegram-intent.js';
 import type { Draft } from './telegram-intent.js';
 
@@ -14,7 +14,8 @@ type Action = { kind: 'create'; id: string; event: EventInput }
   | { kind: 'cancel'; original: Entry };
 type Overlap = { id: string; version: number; label: string };
 type Record = { action: Action; overlaps: Overlap[]; revision: number; state: 'pending' | 'saved' | 'skipped' | 'undone'; result: Answer | null; expired: boolean };
-export type Answer = { text: string; buttons?: { text: string; callback_data: string }[]; clarify?: boolean };
+export type Button = { text: string } & ({ callback_data: string } | { url: string });
+export type Answer = { text: string; buttons?: { text: string; callback_data: string }[]; keyboard?: Button[][]; clarify?: boolean };
 
 const ask = (text: string): Answer => ({ text, clarify: true });
 const defaultDuration = 60;
@@ -102,7 +103,7 @@ async function command(client: PoolClient, update: number) {
   return rows[0];
 }
 
-async function agendaLines(date: string) {
+export async function agendaLines(date: string) {
   const entries = await withCalendarMarkers(await calendarEntries(date, date), date, date);
   const listed = entries.filter(entry => visibleEnd(entry) >= date).sort((a, b) =>
     (a.startTime ?? '').localeCompare(b.startTime ?? '') || a.title.localeCompare(b.title, 'ru'));
@@ -114,23 +115,6 @@ async function agendaLines(date: string) {
   });
   if (listed.length > lines.length) lines.push(`Ещё событий: ${listed.length - lines.length}.`);
   return lines.join('\n');
-}
-
-/** Sends the day's plan once, between 9:00 and noon in Moscow. A failed send is retried on the next call. */
-export async function sendMorningDigest(send: (answer: Answer) => Promise<unknown>, now = Temporal.Now.instant()) {
-  const moment = now.toZonedDateTimeISO(zone);
-  if (moment.hour < 9 || moment.hour >= 12) return false;
-  const date = moment.toPlainDate();
-  const sent = await pool.query('SELECT 1 FROM planner_telegram_digest WHERE day=$1', [date.toString()]);
-  if (sent.rowCount) return false;
-  const lines = await agendaLines(date.toString());
-  const heading = date.toLocaleString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
-  return transaction(async client => {
-    const claimed = await client.query('INSERT INTO planner_telegram_digest(day) VALUES ($1) ON CONFLICT DO NOTHING', [date.toString()]);
-    if (!claimed.rowCount) return false;
-    await send({ text: `Доброе утро! Сегодня ${heading}.\n\n${lines || 'Дел в календаре нет.'}` });
-    return true;
-  });
 }
 
 export async function executeTelegramCommand(update: number, draft: Draft, voice = false): Promise<Answer> {
