@@ -166,6 +166,20 @@ def rollback(state):
     print(f"Rolled back {failed}.", flush=True)
 
 
+def prune(keep):
+    """Remove images of superseded releases. A removed one is downloaded again if it is ever redeployed."""
+    for record in sorted((ROOT / "images").glob("*")):
+        if record.name in keep or not re.fullmatch(r"[a-f0-9]{40}", record.name):
+            continue
+        # Without --force Podman refuses to remove an image that a container uses.
+        result = subprocess.run(("podman", "rmi", "--ignore", f"localhost/planner:{record.name}"),
+                                stdout=subprocess.DEVNULL)
+        if result.returncode == 0:
+            record.unlink()
+        else:
+            print(f"Kept the image of {record.name}: Podman could not remove it.", flush=True)
+
+
 def release_main():
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (ROOT / "lock").open("a") as lock:
@@ -203,6 +217,7 @@ def release_main():
             raise
         save({"active": sha, "handled": sha, "pending": None, "result": "deployed"})
         print(f"Deployed {sha}.", flush=True)
+        prune({sha, state.get("active")})
 
 
 if __name__ == "__main__":

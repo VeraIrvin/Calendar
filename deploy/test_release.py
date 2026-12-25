@@ -2,8 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
-from unittest.mock import call
+from unittest.mock import Mock, call, patch
 
 import release
 
@@ -72,6 +71,34 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.state()["active"], self.active)
         self.assertEqual(self.state()["result"], "rolled_back")
         self.assertEqual(self.state()["handled"], self.head)
+
+    def images(self, *names):
+        folder = self.root / "images"
+        folder.mkdir()
+        for name in names:
+            (folder / name).write_text("sha256:" + "0" * 64 + "\n")
+        return folder
+
+    def test_deploy_keeps_only_the_new_and_previous_images(self):
+        (self.path / release.MANIFEST).touch()
+        release.save({"active": self.active, "handled": self.active})
+        folder = self.images(self.head, self.active, "c" * 40, "d" * 40)
+        with patch.object(release.subprocess, "run") as run:
+            run.side_effect = lambda args, **_: Mock(returncode=int(args[-1].endswith("d" * 40)))
+            release.release_main()
+        self.assertEqual([item.args[0] for item in run.call_args_list], [
+            ("podman", "rmi", "--ignore", "localhost/planner:" + name * 40) for name in "cd"])
+        self.assertEqual({item.name for item in folder.iterdir()}, {self.head, self.active, "d" * 40})
+        self.assertEqual(self.state()["result"], "deployed")
+
+    def test_failed_release_removes_no_images(self):
+        (self.path / release.MANIFEST).touch()
+        release.save({"active": self.active, "handled": self.active})
+        self.images(self.head, self.active, "c" * 40)
+        self.start.side_effect = [RuntimeError("unhealthy"), None]
+        with patch.object(release.subprocess, "run") as run, self.assertRaises(RuntimeError):
+            release.release_main()
+        run.assert_not_called()
 
     def test_recovers_interrupted_first_deploy(self):
         release.save({"pending": self.head})
