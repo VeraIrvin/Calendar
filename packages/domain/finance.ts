@@ -41,9 +41,11 @@ export const paymentInput = z.object({
   id: z.uuid(), expenseId: z.uuid().nullable(), title: title.nullable(), date: day, amount: moneyAmount,
 }).strict().refine(item => !!item.expenseId !== !!item.title, 'Выбери категорию или напиши, на что ушли деньги.');
 export type Payment = z.infer<typeof paymentInput>;
-export const incomeInput = z.object({ id: z.uuid(), title, date: day, amount: moneyAmount }).strict();
+// Vacation pay is part of a salary paid ahead, so it lowers the salaries of the following month.
+export const incomeInput = z.object({ id: z.uuid(), title, date: day, amount: moneyAmount, vacation: z.boolean() }).strict();
 export type Income = z.infer<typeof incomeInput>;
 export const monthPlanInput = z.object({ split: split.nullable() }).strict();
+export const reserveInput = z.object({ split }).strict();
 export const salaryInput = z.object({
   month, scope: z.enum(['month', 'all']),
   amounts: z.array(z.object({ day: z.number().int().min(1).max(31), amount: plannedAmount }).strict()).min(1).max(31)
@@ -55,7 +57,7 @@ export type Salary = { day: number; amount: number };
 export type Saving = { month: string; target: number; saved: number };
 export type Finance = {
   today: string; paydays: number[]; salary: Salary[]; monthSalary: (Salary & { month: string })[]; incomes: Income[];
-  expenses: Expense[]; plans: MonthPlan[]; payments: Payment[]; savings: Saving[];
+  expenses: Expense[]; plans: MonthPlan[]; reserves: MonthPlan[]; payments: Payment[]; savings: Saving[];
 };
 
 const round = (value: number) => Math.round(value * 100) / 100;
@@ -103,7 +105,23 @@ export function plannedFor(item: Expense, value: string, plans: MonthPlan[]) {
   return scheduledIn(item, value) ? item.split : null;
 }
 
-export type ExpenseRow = { item: Expense; split: Split; plan: number; spent: number; expected: number; due: string | null; payments: Payment[] };
+/** reserved is money put aside earlier; it covers the matching share instead of this month's salary. */
+export type ExpenseRow = { item: Expense; split: Split; reserved: Split; covered: number; plan: number; spent: number; expected: number; due: string | null; payments: Payment[] };
+
+function salariesFor(data: Finance, value: string) {
+  const previous = addMonths(value, -1);
+  const vacation = total(data.incomes.filter(item => item.vacation && monthOf(item.date) === previous).map(item => item.amount));
+  const usual = data.paydays.map(number => data.salary.find(item => item.day === number)?.amount ?? 0);
+  const sum = total(usual);
+  return data.paydays.map((number, index) => {
+    const own = data.monthSalary.find(item => item.month === value && item.day === number);
+    // An amount entered for the month is exact and is not lowered again.
+    const cut = own || !sum ? 0 : Math.min(usual[index], round(vacation * usual[index] / sum));
+    return { day: number, date: payDate(value, number), usual: usual[index], cut, amount: own ? own.amount : round(usual[index] - cut) };
+  });
+}
+
+const shareOn = (value: Split, number: number) => value.find(share => share.day === number)?.amount ?? 0;
 
 export function monthSummary(data: Finance, value: string) {
   const past = value < monthOf(data.today);
@@ -117,27 +135,27 @@ export function monthSummary(data: Finance, value: string) {
     const due = dueDate(item, value);
     // A dated payment that has been made is settled, even when it cost less than planned.
     const settled = past || due !== null && own.length > 0 && planned?.length === 1;
-    return [{ item, split: planned ?? [], plan, spent, due, payments: own, expected: settled ? spent : Math.max(plan, spent) }];
+    const expected = settled ? spent : Math.max(plan, spent);
+    const reserved = data.reserves.find(reserve => reserve.expenseId === item.id && reserve.month === value)?.split ?? [];
+    const covered = Math.min(expected, total((planned ?? []).map(share => Math.min(share.amount, shareOn(reserved, share.day)))));
+    return [{ item, split: planned ?? [], reserved, covered, plan, spent, due, payments: own, expected }];
   });
   const other = payments.filter(payment => payment.expenseId === null);
   const otherSpent = total(other.map(payment => payment.amount));
-  const salary = data.paydays.map(number => ({
-    day: number,
-    date: payDate(value, number),
-    amount: (data.monthSalary.find(item => item.month === value && item.day === number) ??
-      data.salary.find(item => item.day === number))?.amount ?? 0,
-  }));
+  const salary = salariesFor(data, value);
   const incomes = data.incomes.filter(item => monthOf(item.date) === value);
   const saving = data.savings.find(item => item.month === value) ?? { month: value, target: 0, saved: 0 };
   const income = total([...salary, ...incomes].map(item => item.amount));
   const expected = total([...rows.map(row => row.expected), otherSpent]);
+  const covered = total(rows.map(row => row.covered));
   const savings = past ? saving.saved : Math.max(saving.target, saving.saved);
   return {
-    past, rows, other, otherSpent, salary, incomes, income, saving, savings, expected,
+    past, rows, other, otherSpent, salary, incomes, income, saving, savings, expected, covered,
+    cut: total(salary.map(item => item.cut)),
     plan: total(rows.map(row => row.plan)),
     uncertain: total(rows.filter(row => row.item.uncertain).map(row => row.expected)),
     spent: total([...rows.map(row => row.spent), otherSpent]),
-    left: round(income - expected - savings),
+    left: round(income - expected + covered - savings),
   };
 }
 export type MonthSummary = ReturnType<typeof monthSummary>;
@@ -153,9 +171,10 @@ export function salaryPlans(data: Finance, value: string) {
   const { salary, rows } = monthSummary(data, value);
   return salary.map((item, index) => {
     const shares = rows.flatMap(row => {
-      const amount = total(row.split.filter(share => share.day === item.day || index === 0 && !data.paydays.includes(share.day))
-        .map(share => share.amount));
-      return amount ? [{ item: row.item, amount, paid: row.spent >= row.plan }] : [];
+      const own = row.split.filter(share => share.day === item.day || index === 0 && !data.paydays.includes(share.day));
+      if (!own.length) return [];
+      const reserved = total(own.map(share => Math.min(share.amount, shareOn(row.reserved, share.day))));
+      return [{ item: row.item, amount: round(total(own.map(share => share.amount)) - reserved), reserved, paid: row.spent >= row.plan }];
     });
     const planned = total(shares.map(share => share.amount));
     return { ...item, shares, planned, left: round(item.amount - planned) };

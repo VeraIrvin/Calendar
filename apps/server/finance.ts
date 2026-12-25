@@ -4,7 +4,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 import { month } from '../../packages/domain/calendar.js';
 import {
-  addMonths, expenseInput, incomeInput, monthOf, monthPlanInput, paymentInput, plannedFor, salaryInput, scheduledIn,
+  addMonths, expenseInput, incomeInput, monthOf, monthPlanInput, paymentInput, plannedFor, reserveInput, salaryInput, scheduledIn,
 } from '../../packages/domain/finance.js';
 import type { Expense, Finance, Income, MonthPlan, Payment, Salary, Saving } from '../../packages/domain/finance.js';
 import { readPaydays } from './calendar-settings.js';
@@ -67,17 +67,18 @@ async function readBasics(from: string) {
 
 export async function readFinance(today: Temporal.PlainDate): Promise<Finance> {
   const from = addMonths(monthOf(today.toString()), -history);
-  const [basics, paydays, salary, monthSalary, incomes, savings] = await Promise.all([
+  const [basics, paydays, salary, monthSalary, incomes, reserves, savings] = await Promise.all([
     readBasics(from),
     readPaydays(),
     pool.query<Salary>('SELECT payday AS day, amount::float8 AS amount FROM planner_salary ORDER BY payday'),
     pool.query<Salary & { month: string }>(
       `SELECT to_char(month,'YYYY-MM') AS month, payday AS day, amount::float8 AS amount FROM planner_salary_month WHERE month >= $1`, [from + '-01']),
-    pool.query<Income>(`SELECT id, title, to_char(received_on,'YYYY-MM-DD') AS date, amount::float8 AS amount
+    pool.query<Income>(`SELECT id, title, to_char(received_on,'YYYY-MM-DD') AS date, amount::float8 AS amount, vacation
       FROM planner_income WHERE received_on >= $1 ORDER BY received_on, title, id`, [from + '-01']),
+    pool.query<MonthPlan>(`SELECT ${planColumns} FROM planner_expense_reserve WHERE month >= $1`, [from + '-01']),
     readSavings(from, history + horizon),
   ]);
-  return { today: today.toString(), paydays, salary: salary.rows, monthSalary: monthSalary.rows, incomes: incomes.rows, ...basics, savings };
+  return { today: today.toString(), paydays, salary: salary.rows, monthSalary: monthSalary.rows, incomes: incomes.rows, reserves: reserves.rows, ...basics, savings };
 }
 
 /** Expenses with this month's payments only: enough to decide what to remind about. */
@@ -152,6 +153,17 @@ export async function registerFinance(app: FastifyInstance, currentDay: () => Te
     return { id };
   });
 
+  app.put('/finance/expenses/:id/reserves/:month', async (request, reply) => {
+    const target = planParams.safeParse(request.params);
+    const input = reserveInput.safeParse(request.body);
+    if (!target.success || !input.success) return invalid(reply);
+    const { id, month: value } = target.data;
+    const { rowCount } = await pool.query(`INSERT INTO planner_expense_reserve(expense_id,month,split)
+      SELECT id, $2, $3 FROM planner_expense WHERE id=$1
+      ON CONFLICT (expense_id,month) DO UPDATE SET split=EXCLUDED.split`, [id, value + '-01', JSON.stringify(input.data.split)]);
+    return rowCount ? { id } : conflict(reply);
+  });
+
   app.put('/finance/salary', async (request, reply) => {
     const input = salaryInput.safeParse(request.body);
     if (!input.success) return invalid(reply);
@@ -194,8 +206,9 @@ export async function registerFinance(app: FastifyInstance, currentDay: () => Te
   app.post('/finance/incomes', async (request, reply) => {
     const input = incomeInput.safeParse(request.body);
     if (!input.success) return invalid(reply);
-    const { id, title, date, amount } = input.data;
-    await pool.query('INSERT INTO planner_income(id,title,received_on,amount) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING', [id, title, date, amount]);
+    const { id, title, date, amount, vacation } = input.data;
+    await pool.query('INSERT INTO planner_income(id,title,received_on,amount,vacation) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING',
+      [id, title, date, amount, vacation]);
     return reply.code(201).send({ id });
   });
   app.delete('/finance/incomes/:id', async (request, reply) => {

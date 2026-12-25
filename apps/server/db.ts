@@ -347,6 +347,14 @@ const migrations = [`
   ALTER TABLE planner_expense_month DROP COLUMN amount;
 `, `
   ALTER TABLE planner_expense ADD COLUMN created_at timestamptz NOT NULL DEFAULT clock_timestamp();
+`, `
+  CREATE TABLE planner_expense_reserve (
+    expense_id uuid NOT NULL REFERENCES planner_expense ON DELETE CASCADE,
+    month date NOT NULL CHECK (extract(day FROM month) = 1),
+    split jsonb NOT NULL CHECK (jsonb_typeof(split) = 'array'),
+    PRIMARY KEY (expense_id, month)
+  );
+  ALTER TABLE planner_income ADD COLUMN vacation boolean NOT NULL DEFAULT false;
 `];
 
 export async function migrate() {

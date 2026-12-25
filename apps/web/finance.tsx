@@ -115,9 +115,9 @@ export function FinancePage({ signedOut }: { signedOut: () => void }) {
 }
 
 function Overview({ summary, month, editIncome }: { summary: MonthSummary; month: string; editIncome: () => void }) {
-  const { past, income, expected, plan, spent, savings, saving, left, uncertain } = summary;
+  const { past, income, expected, plan, spent, savings, saving, left, uncertain, covered, cut } = summary;
   const short = left < 0;
-  const room = income - expected;
+  const room = income - expected + covered;
   return <section className="money-card finance-overview" aria-label="Итоги месяца">
     <div className="finance-left" data-short={short || undefined}>
       <span>{short ? !past && room >= 0 ? 'Не хватает на сбережения' : 'Не хватает' : past ? 'Осталось' : 'Останется свободных'}</span>
@@ -127,11 +127,13 @@ function Overview({ summary, month, editIncome }: { summary: MonthSummary; month
     <dl>
       <div>
         <dt>Доходы</dt><dd>{rubles(income)}</dd>
+        {cut > 0 && <small>меньше на {rubles(cut)} из-за отпускных</small>}
         <button type="button" className="text-button" onClick={editIncome}>{income ? 'Изменить' : 'Указать зарплату'}</button>
       </div>
       <div>
         <dt>Расходы</dt><dd>{rubles(expected)}</dd>
         <small>{past ? `по плану было ${rubles(plan)}` : spent ? `уже потрачено ${rubles(spent)}` : `план на ${monthName(month).split(' ')[0].toLowerCase()}`}{!past && uncertain > 0 && `, под вопросом ${rubles(uncertain)}`}</small>
+        {covered > 0 && <small>из них отложено раньше {rubles(covered)}</small>}
       </div>
       <div>
         <dt>Сбережения</dt><dd>{rubles(savings)}</dd>
@@ -141,13 +143,14 @@ function Overview({ summary, month, editIncome }: { summary: MonthSummary; month
   </section>;
 }
 
-function rowNote({ item, split, due, plan, spent }: ExpenseRow, past: boolean) {
+function rowNote({ item, split, covered, due, plan, spent }: ExpenseRow, past: boolean) {
   const parts = [];
   if (due) parts.push(dayLabel(due));
   if (item.kind === 'periodic') parts.push(`раз в ${item.everyMonths} ${monthsWord(item.everyMonths!)}`);
   if (item.kind === 'once') parts.push('один раз');
   if (split.length > 1) parts.push(split.map(share => rubles(share.amount)).join(' + '));
   if (item.uncertain) parts.push('под вопросом');
+  if (covered) parts.push(covered >= plan ? 'отложено полностью' : `отложено ${rubles(covered)}`);
   if (plan && spent > plan) parts.push(`больше плана на ${rubles(spent - plan)}`);
   else if (!past && plan && spent && spent < plan) parts.push(`осталось ${rubles(plan - spent)}`);
   return parts.join(' · ');
@@ -247,8 +250,8 @@ function Salaries({ data, month }: { data: Finance; month: string }) {
         <small>{dayLabel(plan.date)}</small></h2>
       <b>{rubles(plan.amount)}</b>
     </header>
-    <ul>{plan.shares.map(({ item, amount, paid }) => <li key={item.id} data-paid={paid || undefined}>
-      <span>{item.emoji} {item.title}{item.uncertain && <small> под вопросом</small>}</span><span>{rubles(amount)}</span>
+    <ul>{plan.shares.map(({ item, amount, reserved, paid }) => <li key={item.id} data-paid={paid || undefined}>
+      <span>{item.emoji} {item.title}{item.uncertain && <small> под вопросом</small>}</span><span>{reserved > 0 && <small>отложено {rubles(reserved)}{amount > 0 && ' · '}</small>}{amount > 0 && rubles(amount)}</span>
     </li>)}</ul>
     <footer data-short={plan.left < 0 || undefined}><span>{plan.left < 0 ? 'Не хватает' : 'Остаётся'}</span><b>{rubles(Math.abs(plan.left))}</b></footer>
   </section>)}</div>;
@@ -281,8 +284,8 @@ function Year({ data, current, month, choose }: { data: Finance; current: string
   const [hovered, setHovered] = useState<string>();
   const months = Array.from({ length: horizon + 1 }, (_, index) => {
     const value = addMonths(current, index);
-    const { income, savings, expected, left } = monthSummary(data, value);
-    return { value, available: Math.max(0, income - savings), expected, left };
+    const { income, savings, expected, covered, left } = monthSummary(data, value);
+    return { value, available: Math.max(0, income + covered - savings), expected, left };
   });
   const highest = Math.max(...months.flatMap(item => [item.available, item.expected]));
   if (!highest) return null;
@@ -304,6 +307,6 @@ function Year({ data, current, month, choose }: { data: Finance; current: string
       </span>
       <span>{shortMonth(item.value)}</span>
     </button>)}</div>
-    <ul className="finance-legend"><li><i />Расходы</li><li><i data-short />Расходы больше доступного</li><li><u />Доход минус накопления</li></ul>
+    <ul className="finance-legend"><li><i />Расходы</li><li><i data-short />Расходы больше доступного</li><li><u />Доход и отложенное минус накопления</li></ul>
   </section>;
 }

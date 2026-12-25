@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
-import { monthOf, nextShare, splitTotal } from '../../packages/domain/finance.js';
+import { addMonths, monthOf, nextShare, splitTotal } from '../../packages/domain/finance.js';
 import type { Expense, ExpenseInput, ExpenseKind, ExpenseRow, Finance, MonthSummary, Split } from '../../packages/domain/finance.js';
 import { api, ApiError, description } from './api.js';
 import { Dialog } from './dialog.js';
@@ -32,14 +32,14 @@ export function PaydayDot({ day, paydays }: { day: number; paydays: number[] }) 
   return <i className="finance-dot" data-payday={Math.max(0, paydays.indexOf(day)) % 4} role="img" aria-label={`С зарплаты ${day}-го`} title={`С зарплаты ${day}-го`} />;
 }
 
-function SplitFields({ split, paydays, disabled }: { split: Split; paydays: number[]; disabled: boolean }) {
+function SplitFields({ split, paydays, disabled, prefix = 'split-' }: { prefix?: string; split: Split; paydays: number[]; disabled: boolean }) {
   const days = paydays.length ? paydays : [1];
-  return <div className="form-grid">{days.map((day, index) => <Amount key={day} name={'split-' + day} disabled={disabled}
+  return <div className="form-grid">{days.map((day, index) => <Amount key={day} name={prefix + day} disabled={disabled}
     label={paydays.length ? <span className="finance-split-label"><PaydayDot day={day} paydays={paydays} />С зарплаты {day}-го</span> : 'Сумма'}
     value={splitTotal(split.filter(share => share.day === day || index === 0 && !days.includes(share.day)))} />)}</div>;
 }
-const readSplit = (fields: FormData, paydays: number[]): Split => (paydays.length ? paydays : [1])
-  .map(day => ({ day, amount: readAmount(fields.get('split-' + day)) ?? 0 })).filter(share => share.amount > 0);
+const readSplit = (fields: FormData, paydays: number[], prefix = 'split-'): Split => (paydays.length ? paydays : [1])
+  .map(day => ({ day, amount: readAmount(fields.get(prefix + day)) ?? 0 })).filter(share => share.amount > 0);
 
 /** Runs a write, then reloads the page data. Errors stay in the open form. */
 function useSave(done: () => void, unauthorized: () => void) {
@@ -142,7 +142,7 @@ export function ExpenseEditor({ entry, date, month, paydays, close, done, unauth
 export function ExpenseDialog({ row, month, data, edit, close, done, unauthorized }: FormProps & {
   row: ExpenseRow; month: string; data: Finance; edit: () => void;
 }) {
-  const { item, split, plan, payments } = row;
+  const { item, split, reserved, plan, payments } = row;
   const { busy, save, message } = useSave(done, unauthorized);
   const current = monthOf(data.today);
   const own = data.plans.some(value => value.expenseId === item.id && value.month === month);
@@ -160,6 +160,16 @@ export function ExpenseDialog({ row, month, data, edit, close, done, unauthorize
         <button className="secondary" disabled={busy}>Сохранить план</button>
         {own && <button type="button" className="text-button" disabled={busy}
           onClick={() => void save(() => api(`/finance/expenses/${item.id}/months/${month}`, 'PUT', { split: null }))}>Вернуть обычный</button>}
+      </form>}
+      {month >= current && split.length > 0 && <form key={'reserve-' + splitTotal(reserved)} className="finance-spend" onSubmit={event => {
+        event.preventDefault();
+        const value = readSplit(new FormData(event.currentTarget), data.paydays, 'reserve-');
+        void save(() => api(`/finance/expenses/${item.id}/reserves/${month}`, 'PUT', { split: value }));
+      }}>
+        <h3>Уже отложено на этот месяц</h3>
+        <p className="finance-note">Эта сумма не будет браться из зарплаты.</p>
+        <SplitFields prefix="reserve-" split={reserved} paydays={data.paydays} disabled={busy} />
+        <button className="secondary" disabled={busy}>Сохранить отложенное</button>
       </form>}
       {month <= current && <SpendForm expense={item} month={month} today={data.today} amount={item.kind === 'limit' ? null : nextShare(row) || null}
         busy={busy} save={save} />}
@@ -244,10 +254,13 @@ export function SpendDialog({ month, data, summary, close, done, unauthorized }:
 
 export function IncomeDialog({ month, data, summary, close, done, unauthorized }: FormProps & { month: string; data: Finance; summary: MonthSummary }) {
   const [id] = useState(() => crypto.randomUUID());
+  const [vacationId] = useState(() => crypto.randomUUID());
   const [scope, setScope] = useState<'all' | 'month'>(!summary.past && !data.salary.length ? 'all' : 'month');
   const { busy, save, message } = useSave(done, unauthorized);
-  const { salary, incomes } = summary;
+  const { salary, incomes, cut } = summary;
   const first = month + '-01';
+  const bounds = { min: first, max: Temporal.PlainDate.from(first).add({ months: 1 }).subtract({ days: 1 }).toString(),
+    defaultValue: monthOf(data.today) === month ? data.today : first };
   return <Dialog close={() => { if (!busy) close(); }}>
     <Heading title="Доходы" note={monthName(month)} close={close} busy={busy} />
     <div className="editor">
@@ -258,8 +271,9 @@ export function IncomeDialog({ month, data, summary, close, done, unauthorized }
           month, scope, amounts: salary.map(({ day }) => ({ day, amount: readAmount(fields.get('salary-' + day)) ?? 0 })),
         }));
       }}>
-        <div className="form-grid">{salary.map(item => <Amount key={item.day} name={'salary-' + item.day}
-          label={'Зарплата ' + dayLabel(item.date)} value={item.amount} disabled={busy} />)}</div>
+        <div className="form-grid">{salary.map(item => <Amount key={scope + item.day} name={'salary-' + item.day}
+          label={'Зарплата ' + dayLabel(item.date)} value={scope === 'all' ? item.usual : item.amount} disabled={busy} />)}</div>
+        {cut > 0 && scope === 'month' && <p className="finance-note">Уже меньше на {rubles(cut)}: столько отпускных пришло в прошлом месяце. Узнаешь точную сумму, впиши её сюда.</p>}
         {!summary.past && <div className="segments" role="group" aria-label="Для каких месяцев">
           <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>На все месяцы</button>
           <button type="button" aria-pressed={scope === 'month'} onClick={() => setScope('month')}>Только этот месяц</button>
@@ -270,15 +284,29 @@ export function IncomeDialog({ month, data, summary, close, done, unauthorized }
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
         void save(() => api('/finance/incomes', 'POST', {
-          id, title: String(fields.get('title')), date: String(fields.get('date')), amount: readAmount(fields.get('amount')),
+          id: vacationId, title: 'Отпускные', date: String(fields.get('date')), amount: readAmount(fields.get('amount')), vacation: true,
+        }));
+      }}>
+        <h3>Отпускные</h3>
+        <p className="finance-note">Зарплата за {monthName(addMonths(month, 1)).toLowerCase()} уменьшится на эту сумму.</p>
+        <div className="form-grid">
+          <Amount name="amount" label="Сумма" required disabled={busy} />
+          <label>Когда пришли<input type="date" name="date" required {...bounds} disabled={busy} /></label>
+        </div>
+        <button className="secondary" disabled={busy}>Добавить отпускные</button>
+      </form>
+      <form className="finance-spend finance-extra" onSubmit={event => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        void save(() => api('/finance/incomes', 'POST', {
+          id, title: String(fields.get('title')), date: String(fields.get('date')), amount: readAmount(fields.get('amount')), vacation: false,
         }));
       }}>
         <h3>Другой доход</h3>
         <label>Название<input name="title" required maxLength={60} placeholder="Премия, возврат, подарок" disabled={busy} /></label>
         <div className="form-grid">
           <Amount name="amount" label="Сумма" required disabled={busy} />
-          <label>Дата<input type="date" name="date" required min={first} max={Temporal.PlainDate.from(first).add({ months: 1 }).subtract({ days: 1 }).toString()}
-            defaultValue={monthOf(data.today) === month ? data.today : first} disabled={busy} /></label>
+          <label>Дата<input type="date" name="date" required {...bounds} disabled={busy} /></label>
         </div>
         <button className="secondary" disabled={busy}>Добавить доход</button>
       </form>

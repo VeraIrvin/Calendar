@@ -1273,7 +1273,7 @@ test('finance plans combine regular, rare and single payments with two salaries'
 
   const data: Finance = {
     today: '2027-01-15', paydays: [5, 20], salary: [{ day: 5, amount: 100000 }, { day: 20, amount: 40000 }], monthSalary: [],
-    incomes: [{ id: randomUUID(), title: 'Возврат', date: '2027-01-12', amount: 5000 }],
+    incomes: [{ id: randomUUID(), title: 'Возврат', date: '2027-01-12', amount: 5000, vacation: false }], reserves: [],
     expenses: [credit, food, rare, once], plans: [{ month: '2027-01', expenseId: rare.id, split: [{ day: 5, amount: 8000 }] }],
     payments: [
       { id: randomUUID(), expenseId: once.id, title: null, date: '2027-01-09', amount: 600 },
@@ -1289,6 +1289,15 @@ test('finance plans combine regular, rare and single payments with two salaries'
   assert.deepEqual([later.expected, later.savings, later.left], [61600, 5000, 78400]);
   assert.deepEqual(salaryPlans(data, '2027-01').map(plan => [plan.date, plan.shares.map(share => share.amount), plan.left]),
     [['2027-01-05', [60000, 8000, 700], 31300], ['2027-01-20', [15000, 30000], -5000]]);
+
+  // Money put aside earlier covers only its own share, and vacation pay lowers the next month's salaries.
+  const ahead: Finance = { ...data, reserves: [{ month: '2027-01', expenseId: food.id, split: [{ day: 5, amount: 1 }, { day: 20, amount: 31000 }] }],
+    incomes: [...data.incomes, { id: randomUUID(), title: 'Отпускные', date: '2026-12-22', amount: 70000, vacation: true }] };
+  const covered = monthSummary(ahead, '2027-01');
+  assert.deepEqual([covered.covered, covered.cut, covered.income, covered.left], [30000, 70000, 75000, -29600]);
+  assert.deepEqual(salaryPlans(ahead, '2027-01').map(plan => [plan.amount, plan.left]), [[50000, -18700], [20000, 5000]]);
+  assert.equal(monthSummary({ ...ahead, monthSalary: [{ month: '2027-01', day: 5, amount: 90000 }] }, '2027-01').income, 115000);
+  assert.deepEqual(['2026-12', '2027-02'].map(month => monthSummary(ahead, month).income), [210000, 140000]);
 });
 
 test('finance keeps finished months, records spending once and reminds about unpaid bills', async t => {
@@ -1297,7 +1306,7 @@ test('finance keeps finished months, records spending once and reminds about unp
   const today = Temporal.Now.plainDateISO('Europe/Moscow');
   let clock = today.subtract({ months: 1 });
   const app = await buildApp({ origin, now: () => clock.toZonedDateTime({ timeZone: 'Europe/Moscow', plainTime: '12:00' }).toInstant() });
-  const clear = () => pool.query('TRUNCATE planner_expense, planner_payment, planner_expense_month, planner_salary, planner_salary_month, planner_income');
+  const clear = () => pool.query('TRUNCATE planner_expense, planner_payment, planner_expense_month, planner_salary, planner_salary_month, planner_income, planner_expense_reserve');
   await clear();
   t.after(async () => { await clear(); await app.close(); });
   assert.equal((await app.inject({ url: api + '/finance' })).statusCode, 401);
@@ -1345,6 +1354,12 @@ test('finance keeps finished months, records spending once and reminds about unp
   assert.equal(await call('POST', '/payments', payment), 201);
   assert.equal(await call('POST', '/payments', payment), 201);
   assert.equal(monthSummary(await read(), month).spent, 760.5);
+  assert.equal(await call('PUT', `/expenses/${id}/reserves/${month}`, { split: [{ day: 5, amount: 500 }] }), 200);
+  assert.equal(await call('PUT', `/expenses/${randomUUID()}/reserves/${month}`, { split: [] }), 409);
+  assert.equal(await call('POST', '/incomes', { id: randomUUID(), title: 'Отпускные', date: today.toString(), amount: 300, vacation: true }), 201);
+  data = await read();
+  assert.equal(monthSummary(data, month).covered, 500);
+  assert.equal(monthSummary({ ...data, paydays: [5] }, today.add({ months: 1 }).toPlainYearMonth().toString()).income, 700);
   assert.equal(await call('DELETE', '/expenses/' + id, { version: 2 }), 204);
   data = await read();
   assert.deepEqual(plannedFor(data.expenses[0], previous, data.plans), [{ day: 5, amount: 600 }]);

@@ -22,7 +22,7 @@ async function salaryLines(date: Temporal.PlainDate) {
   return [month, addMonths(month, 1)].flatMap(value => salaryPlans(data, value)
     .filter(plan => plan.shares.length && payDate(value, plan.day) === date.toString()).flatMap(plan => [
       `💰 Сегодня зарплата${plan.amount ? ' ' + rubles.format(plan.amount) + ' ₽' : ''}. С неё по плану:`,
-      ...plan.shares.map(share => `${share.paid ? '✅ ' : ''}${name(share.item)} · ${rubles.format(share.amount)} ₽`),
+      ...plan.shares.map(share => `${share.paid ? '✅ ' : ''}${name(share.item)} · ${share.amount ? rubles.format(share.amount) + ' ₽' : 'уже отложено'}`),
       ...(plan.amount ? ['', `${plan.left < 0 ? 'Не хватит' : 'Останется'} ${rubles.format(Math.abs(plan.left))} ₽`] : []),
     ]));
 }
