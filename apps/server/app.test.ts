@@ -666,7 +666,7 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   }
   assert.equal((await read()).steps, 7900);
   const exportBody = { data: { metrics: [{ name: 'step_count', units: 'count', data: [
-    { date: '2027-01-09 00:00:00 +0300', qty: 8800, source: 'iPhone' },
+    { date: '2027-01-09 00:00:00 +0300', qty: 8799.6, source: 'iPhone' },
   ] }] } };
   const exported = await upload(exportBody);
   assert.equal(exported.statusCode, 200, exported.body);

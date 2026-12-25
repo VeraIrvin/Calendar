@@ -9,10 +9,12 @@ import { pool, transaction } from './db.js';
 export const healthEndpoint = '/integrations/apple-health/steps';
 const idParams = z.object({ id: z.uuid() });
 const stepCount = z.number().int().min(0).max(2_147_483_647);
+// Apple Health splits overlapping watch and phone samples, so a daily total can be fractional.
+const exportedCount = z.number().min(0).max(2_147_483_647).transform(Math.round);
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 const metricInput = z.object({ data: z.object({ metrics: z.array(z.object({
   name: z.literal('step_count'), units: z.literal('count'),
-  data: z.array(z.object({ qty: stepCount, date: z.string().regex(/^\d{4}-\d{2}-\d{2} 00:00:00 [+-]\d{4}$/) })).max(366),
+  data: z.array(z.object({ qty: exportedCount, date: z.string().regex(/^\d{4}-\d{2}-\d{2} 00:00:00 [+-]\d{4}$/) })).max(366),
 }).strict()).length(1) }).strict() }).strict();
 const directInput = z.object({ days: z.array(z.object({
   date: day, steps: stepCount, measuredAt: z.iso.datetime({ offset: true }),
@@ -56,9 +58,16 @@ export async function registerHealthIngest(app: FastifyInstance) {
       ? exportData.data.data.metrics[0].data.map(item => ({
         date: item.date.slice(0, 10), steps: item.qty, measuredAt: received.toString(),
       })) : null;
-    if (!rows || rows.some(row => !day.safeParse(row.date).success ||
-        Temporal.Instant.compare(row.measuredAt, received.add({ minutes: 5 })) > 0) ||
-        new Set(rows.map(row => row.date)).size !== rows.length) {
+    if (!rows) {
+      // Only the place of the mismatch is logged, never the health data itself.
+      request.log.warn({ issues: exportData.error?.issues.map(({ path, code }) => ({ path: path.join('.'), code })).slice(0, 5) }, 'Apple Health export rejected');
+      return reply.code(400).send({ message: 'Не удалось прочитать выгрузку. Нужны только шаги, с итогом по дням.' });
+    }
+    if (rows.some(row => !day.safeParse(row.date).success ||
+        Temporal.Instant.compare(row.measuredAt, received.add({ minutes: 5 })) > 0)) {
+      return reply.code(400).send({ message: 'В выгрузке есть неверная дата.' });
+    }
+    if (new Set(rows.map(row => row.date)).size !== rows.length) {
       return reply.code(400).send({ message: 'Отправь только один суточный итог шагов на дату.' });
     }
 
