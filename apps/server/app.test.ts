@@ -10,6 +10,7 @@ import { sendDueDigests } from './telegram-digest.js';
 import { cycleMessage, executeCycleCommand, parseCycleText } from './telegram-cycle.js';
 import { toggleHabit, trackerQuestions } from './telegram-tracker.js';
 import { cycleStatus } from '../../packages/domain/cycle.js';
+import { groundedTitle } from './telegram-intent.js';
 import type { Draft } from './telegram-intent.js';
 import { migrate, pool } from './db.js';
 import { asInstant, monthGrid } from '../../packages/domain/calendar.js';
@@ -1009,7 +1010,6 @@ test('Telegram finds events across Russian case endings, confirms the match and 
     intent: 'create_event', title, date: '2092-04-10', time: '19:00', newDate: null, newTime: null,
     durationMinutes: 60, allDay: false, question: null,
   };
-  assert.match((await executeTelegramCommand(baseId, { ...draft, time: null })).text, /Во сколько/);
   const vacation = randomUUID();
   await pool.query(`INSERT INTO planner_event(id,title,kind,starts_on,ends_on,color,notes,unavailable_from,unavailable_through)
     VALUES ($1,'Отпуск','period','2092-04-01','2092-04-20','green','','2092-04-01','2092-04-20')`, [vacation]);
@@ -1058,6 +1058,17 @@ test('Telegram events reuse a familiar emoji and color and otherwise keep the su
   await executeTelegramCommand(baseId + 1, { ...draft, title: similar, time: '12:00' });
   assert.deepEqual(await look(similar), { emoji: '💅', color: 'green' });
   assert.match((await executeTelegramCommand(baseId + 2, { ...draft, intent: 'agenda' })).text, /💅/);
+  const untimed = await executeTelegramCommand(baseId + 3, { ...draft, title: `${word} праздник`, time: null });
+  assert.ok(!untimed.clarify && /Добавила/.test(untimed.text), untimed.text);
+  assert.equal((await pool.query('SELECT kind FROM planner_event WHERE title=$1', [`${word} праздник`])).rows[0].kind, 'note');
+});
+
+test('a rephrased event title is kept and an invented one is not', () => {
+  const heard = 'Тридцать первого декабря мы празднуем Новый год у Ани с Денисом.';
+  assert.ok(groundedTitle(heard, 'празднование Нового года у Ани с Денисом'));
+  assert.ok(groundedTitle('перенеси йогу на среду', 'йога'));
+  assert.ok(groundedTitle('завтра ТО', 'ТО'));
+  assert.ok(!groundedTitle('поставь у меня на завтра в 14', 'встреча у врача'));
 });
 
 test('Telegram morning digest goes out once from 9:00 Moscow time and retries after a failed send', async t => {

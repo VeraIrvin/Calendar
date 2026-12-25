@@ -133,10 +133,10 @@ export async function executeTelegramCommand(update: number, draft: Draft, voice
   const { title, date } = draft;
   let event: EventInput | undefined;
   if (draft.intent === 'create_event') {
-    if (draft.allDay || draft.blockDay) event = { title, date, kind: 'note', color: 'violet',
+    // A missing time is not worth a question: the event is saved without one.
+    if (draft.allDay || draft.blockDay || !draft.time) event = { title, date, kind: 'note', color: 'violet',
       unavailability: draft.blockDay ? { from: date, through: date } : undefined };
     else {
-      if (!draft.time) return ask('Во сколько начнётся событие?');
       event = { title, date, kind: 'timed', startTime: draft.time, color: 'violet',
         ...endAfter(date, draft.time, draft.durationMinutes ?? defaultDuration) };
     }
