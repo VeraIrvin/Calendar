@@ -14,7 +14,7 @@ type Action = { kind: 'create'; id: string; event: EventInput }
   | { kind: 'cancel'; original: Entry };
 type Overlap = { id: string; version: number; label: string };
 type Record = { action: Action; overlaps: Overlap[]; revision: number; state: 'pending' | 'saved' | 'skipped' | 'undone'; result: Answer | null; expired: boolean };
-export type Button = { text: string } & ({ callback_data: string } | { url: string });
+export type Button = { text: string } & ({ callback_data: string } | { url: string } | { web_app: { url: string } });
 export type Answer = { text: string; buttons?: { text: string; callback_data: string }[]; keyboard?: Button[][]; clarify?: boolean };
 
 const ask = (text: string): Answer => ({ text, clarify: true });

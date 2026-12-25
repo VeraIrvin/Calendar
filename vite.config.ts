@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -9,11 +10,13 @@ export default defineConfig({
     configureServer(server) {
       server.middlewares.use((request, _response, next) => {
         if (/^\/(?:schedule|tracker)\/?(?:\?|$)/.test(request.url ?? '')) request.url = '/calendar/';
+        if (/^\/calendar\/emotions(?:\?|$)/.test(request.url ?? '')) request.url = '/calendar/emotions.html';
         next();
       });
     },
   }],
-  build: { outDir: '../../dist/web', emptyOutDir: true },
+  build: { outDir: '../../dist/web', emptyOutDir: true,
+    rolldownOptions: { input: [resolve('apps/web/index.html'), resolve('apps/web/emotions.html')] } },
   server: {
     host: '127.0.0.1',
     strictPort: true,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Temporal } from '@js-temporal/polyfill';
 import { goalYear } from '../../packages/domain/goals.js';
 import { moods, moodsOf } from '../../packages/domain/emotions.js';
@@ -7,8 +7,9 @@ import { api, ApiError, description } from './api.js';
 import { EmotionEditor } from './emotion-editor.js';
 import { TrackerYearGrid, TrackerYearNav } from './year-grid.js';
 
-export function EmotionsBlock({ initialYear, current, unauthorized }: {
+export function EmotionsBlock({ initialYear, current, unauthorized, openDate, onSaved }: {
   initialYear: number; current: Temporal.PlainDate; unauthorized: () => void;
+  openDate?: string; onSaved?: () => void;
 }) {
   const [year, setYear] = useState(initialYear);
   const [days, setDays] = useState<Record<string, EmotionDay>>();
@@ -16,12 +17,19 @@ export function EmotionsBlock({ initialYear, current, unauthorized }: {
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
   const currentKey = current.toString();
+  const pendingDate = useRef(openDate);
 
   useEffect(() => {
     const controller = new AbortController();
     void api<{ days: EmotionDay[] }>('/emotions?year=' + year, 'GET', undefined, controller.signal).then(result => {
       if (controller.signal.aborted) return;
-      setDays(Object.fromEntries(result.days.map(day => [day.date, day])));
+      const loaded = Object.fromEntries(result.days.map(day => [day.date, day]));
+      setDays(loaded);
+      if (pendingDate.current) {
+        const date = pendingDate.current;
+        pendingDate.current = undefined;
+        setEditor(loaded[date] ?? { date, emotions: [], version: 0 });
+      }
       setError('');
     }).catch(failure => {
       if (controller.signal.aborted) return;
@@ -72,6 +80,6 @@ export function EmotionsBlock({ initialYear, current, unauthorized }: {
     </ul>
     {editor && <EmotionEditor key={editor.date} entry={editor} close={() => setEditor(undefined)} unauthorized={unauthorized}
       stale={() => { setEditor(undefined); setReload(value => value + 1); }}
-      saved={day => { setDays(items => ({ ...items, [day.date]: day })); setEditor(undefined); }} />}
+      saved={day => { setDays(items => ({ ...items, [day.date]: day })); setEditor(undefined); onSaved?.(); }} />}
   </section>;
 }

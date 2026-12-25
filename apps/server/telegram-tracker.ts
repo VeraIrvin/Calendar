@@ -1,11 +1,9 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { today } from '../../packages/domain/calendar.js';
-import { moods } from '../../packages/domain/emotions.js';
 import { transaction, pool } from './db.js';
 import { markHabit } from './goal-activity.js';
 import type { Answer, Button } from './telegram-calendar.js';
 
-const moodEmoji: Record<typeof moods[number]['id'], string> = { joy: '😊', anger: '😡', sadness: '😢', fear: '😨', love: '🥰' };
 type Habit = { id: string; title: string; emoji: string | null; done: boolean; filled: boolean };
 
 async function readDay(date: string) {
@@ -27,18 +25,22 @@ async function readDay(date: string) {
 }
 type Day = Awaited<ReturnType<typeof readDay>>;
 
-function keyboard(date: string, habits: Habit[], emotions: string[] | null): Button[][] {
+const secureOrigin = () => process.env.PLANNER_ORIGIN?.startsWith('https://') ? process.env.PLANNER_ORIGIN : undefined;
+
+/** Telegram opens Mini Apps only over HTTPS, so there is no button in local runs. */
+export function emotionsUrl(date?: string) {
+  const origin = secureOrigin();
+  return origin && `${origin}/calendar/emotions${date ? '?date=' + date : ''}`;
+}
+
+function keyboard(date: string, habits: Habit[], emotions: boolean): Button[][] {
   const rows: Button[][] = habits.map(habit => [{
     text: `${habit.done ? '✅' : '⬜️'} ${habit.emoji ? habit.emoji + ' ' : ''}${habit.title}`, callback_data: `habit:${date}:${habit.id}`,
   }]);
-  if (emotions) {
-    const buttons = moods.map(mood => ({
-      text: `${emotions.includes(mood.label) ? '✅ ' : ''}${moodEmoji[mood.id]} ${mood.label}`, callback_data: `mood:${date}:${mood.id}`,
-    }));
-    rows.push(buttons.slice(0, 3), buttons.slice(3));
-  }
-  const origin = process.env.PLANNER_ORIGIN;
-  if (origin?.startsWith('https://')) rows.push([{ text: 'Открыть трекер', url: origin + '/tracker' }]);
+  const url = emotionsUrl(date);
+  if (emotions && url) rows.push([{ text: '💛 Отметить эмоции', web_app: { url } }]);
+  const origin = secureOrigin();
+  if (origin) rows.push([{ text: 'Открыть трекер', url: origin + '/tracker' }]);
   return rows;
 }
 
@@ -48,10 +50,10 @@ function questions(date: string, day: Day): Answer | null {
   if (!habits.length && !mood && day.daily.every(goal => goal.automatic)) return null;
   const lines = ['Вечерняя отметка. Осталось заполнить за сегодня:'];
   if (habits.length) lines.push('', 'Что из этого сделала? Нажми, чтобы отметить.');
-  if (mood) lines.push('', 'Какие эмоции были сегодня? Можно выбрать несколько.');
+  if (mood) lines.push('', 'Какие эмоции были сегодня?');
   if (day.daily.length) lines.push('', ...day.daily.map(goal => `${goal.emoji ? goal.emoji + ' ' : ''}${goal.title}: ` +
     (goal.automatic ? 'данные из Apple Health ещё не пришли.' : 'нет записи, внеси её в трекере.')));
-  return { text: lines.join('\n'), keyboard: keyboard(date, habits, mood ? day.emotions : null) };
+  return { text: lines.join('\n'), keyboard: keyboard(date, habits, mood) };
 }
 
 /** Asks only about trackers that are still empty for the date. Returns null when nothing is left. */
@@ -59,29 +61,17 @@ export async function trackerQuestions(date: string) {
   return questions(date, await readDay(date));
 }
 
-export const trackerButton = /^(habit|mood):(\d{4}-\d{2}-\d{2}):([a-z0-9-]{1,36})$/;
+export const trackerButton = /^habit:(\d{4}-\d{2}-\d{2}):([a-f0-9-]{36})$/;
 
-/** Toggles a mark and returns the refreshed keyboard for the same set of buttons, or null when the button is stale. */
-export async function toggleTracker(data: string, shown: string[]): Promise<Button[][] | null> {
-  const [, kind, date, id] = trackerButton.exec(data) ?? [];
+/** Toggles a habit and returns the refreshed keyboard for the same buttons, or null when the button is stale. */
+export async function toggleHabit(data: string, shown: string[], emotions: boolean): Promise<Button[][] | null> {
+  const [, date, id] = trackerButton.exec(data) ?? [];
   const current = today();
   // The evening message can still be answered later, for up to a week.
-  if (!kind || date > current.toString() || Temporal.PlainDate.from(date).until(current).days > 7) return null;
-  const day = await readDay(date);
-  if (kind === 'habit') {
-    const habit = day.habits.find(item => item.id === id);
-    if (!habit) return null;
-    await transaction(client => markHabit(client, id, date, !habit.done));
-  } else {
-    const mood = moods.find(item => item.id === id);
-    if (!mood) return null;
-    await transaction(async client => {
-      await client.query("INSERT INTO planner_emotion_day(recorded_on, emotions, version) VALUES ($1,'{}',1) ON CONFLICT DO NOTHING", [date]);
-      await client.query(`UPDATE planner_emotion_day SET version=version+1, emotions=CASE WHEN $2 = ANY(emotions)
-        THEN array_remove(emotions,$2) ELSE array_append(emotions,$2) END WHERE recorded_on=$1`, [date, mood.label]);
-    });
-  }
-  const fresh = await readDay(date);
-  return keyboard(date, fresh.habits.filter(habit => shown.includes(`habit:${date}:${habit.id}`)),
-    shown.some(item => item.startsWith('mood:')) ? fresh.emotions : null);
+  if (!id || date > current.toString() || Temporal.PlainDate.from(date).until(current).days > 7) return null;
+  const habit = (await readDay(date)).habits.find(item => item.id === id);
+  if (!habit) return null;
+  await transaction(client => markHabit(client, id, date, !habit.done));
+  const { habits } = await readDay(date);
+  return keyboard(date, habits.filter(item => shown.includes(`habit:${date}:${item.id}`)), emotions);
 }

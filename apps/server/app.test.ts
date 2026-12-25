@@ -1,12 +1,12 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
 import { Temporal } from '@js-temporal/polyfill';
 import { buildApp } from './app.js';
 import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
 import { cycleMessage, sendDueDigests } from './telegram-digest.js';
-import { toggleTracker, trackerQuestions } from './telegram-tracker.js';
+import { toggleHabit, trackerQuestions } from './telegram-tracker.js';
 import { cycleStatus } from '../../packages/domain/cycle.js';
 import type { Draft } from './telegram-intent.js';
 import { migrate, pool } from './db.js';
@@ -1096,20 +1096,57 @@ test('Telegram evening questions cover only empty trackers and toggle marks in p
   for (const id of [open, filled]) await pool.query(
     "INSERT INTO planner_goal(id,title,kind,year,starts_on,color) VALUES ($1,$2,'habit',$3,$4,'green')", [id, 'Привычка ' + id, Number(date.slice(0, 4)), date]);
   await pool.query("INSERT INTO planner_goal_activity(id,goal_id,kind,recorded_on,status) VALUES ($1,$2,'habit',$3,'done')", [randomUUID(), filled, date]);
+  const origin = process.env.PLANNER_ORIGIN;
+  process.env.PLANNER_ORIGIN = 'https://planner.test';
+  t.after(() => { if (origin === undefined) delete process.env.PLANNER_ORIGIN; else process.env.PLANNER_ORIGIN = origin; });
   const asked = JSON.stringify(await trackerQuestions(date));
-  assert.ok(asked.includes(open) && !asked.includes(filled) && asked.includes(`mood:${date}:joy`));
+  assert.ok(asked.includes(open) && !asked.includes(filled) && asked.includes(`/calendar/emotions?date=${date}`));
 
-  const shown = [`habit:${date}:${open}`, `mood:${date}:joy`];
-  assert.ok(shown.every(data => Buffer.byteLength(data) <= 64));
+  const button = `habit:${date}:${open}`;
+  assert.ok(Buffer.byteLength(button) <= 64);
   const status = async () => (await pool.query('SELECT status FROM planner_goal_activity WHERE goal_id=$1', [open])).rows.map(row => row.status);
-  assert.match(JSON.stringify(await toggleTracker(shown[0], shown)), /✅ Привычка/);
+  assert.match(JSON.stringify(await toggleHabit(button, [button], true)), /✅ Привычка[^]*emotions/);
   assert.deepEqual(await status(), ['done']);
-  await toggleTracker(shown[0], shown);
+  await toggleHabit(button, [button], true);
   assert.deepEqual(await status(), []);
-  assert.match(JSON.stringify(await toggleTracker(shown[1], shown)), /✅ 😊/);
-  await toggleTracker(`mood:${date}:love`, shown);
-  assert.deepEqual((await pool.query('SELECT emotions FROM planner_emotion_day WHERE recorded_on=$1', [date])).rows[0].emotions, ['Радость', 'Любовь']);
-  assert.ok(!JSON.stringify(await trackerQuestions(date)).includes('mood:'));
-  assert.equal(await toggleTracker('mood:2020-01-01:joy', shown), null);
-  assert.equal(await toggleTracker(`habit:${date}:${randomUUID()}`, shown), null);
+  await pool.query("INSERT INTO planner_emotion_day(recorded_on,emotions,version) VALUES ($1,'{Радость}',1)", [date]);
+  assert.ok(!JSON.stringify(await trackerQuestions(date)).includes('emotions'));
+  assert.equal(await toggleHabit(`habit:2020-01-01:${open}`, [button], true), null);
+  assert.equal(await toggleHabit(`habit:${date}:${randomUUID()}`, [button], true), null);
+});
+
+test('Telegram Mini App reaches only emotions with fresh launch data signed for the owner', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const date = '2091-03-04';
+  const saved = { ...process.env };
+  Object.assign(process.env, { TELEGRAM_BOT_ENABLED: '1', TELEGRAM_BOT_TOKEN: '123:fixture', TELEGRAM_OWNER_ID: '42' });
+  const app = await buildApp({ origin });
+  t.after(async () => {
+    for (const key of ['TELEGRAM_BOT_ENABLED', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_OWNER_ID']) {
+      if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+    }
+    await pool.query('DELETE FROM planner_emotion_day WHERE recorded_on=$1', [date]);
+    await app.close();
+  });
+  const sign = (user: number, age = 0, token = '123:fixture') => {
+    const fields = new URLSearchParams({ query_id: 'q', signature: 'third-party', user: JSON.stringify({ id: user, first_name: 'Тест & Co' }),
+      auth_date: String(Math.floor(Date.now() / 1000) - age) });
+    const secret = createHmac('sha256', 'WebAppData').update(token).digest();
+    const text = [...fields].map(([key, value]) => `${key}=${value}`).sort().join('\n');
+    fields.set('hash', createHmac('sha256', secret).update(text).digest('hex'));
+    return 'tma ' + fields.toString();
+  };
+  const read = async (authorization: string, path = '/emotions?year=2091') =>
+    (await app.inject({ url: api + path, headers: { authorization } })).statusCode;
+  assert.equal(await read(sign(42)), 200);
+  for (const rejected of [sign(7), sign(42, 90_000), sign(42, 0, '123:other'), sign(42).replace('42', '43'), 'tma ', '']) {
+    assert.equal(await read(rejected), 401);
+  }
+  for (const path of ['/months/2091-03', '/cycle?year=2091', '/goals/catalog', '/calendar-settings']) assert.equal(await read(sign(42), path), 401);
+  const written = await app.inject({ method: 'PUT', url: api + '/emotions/' + date, headers: { origin, authorization: sign(42) },
+    payload: { version: 0, emotions: ['Радость', 'Нежность'] } });
+  assert.equal(written.statusCode, 200);
+  process.env.TELEGRAM_BOT_ENABLED = '';
+  assert.equal(await read(sign(42)), 401);
 });

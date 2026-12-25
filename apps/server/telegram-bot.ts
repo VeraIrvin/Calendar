@@ -5,7 +5,7 @@ import { zone } from '../../packages/domain/calendar.js';
 import { parseTelegramIntent, transcribeTelegramVoice } from './telegram-intent.js';
 import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
 import { sendDueDigests } from './telegram-digest.js';
-import { toggleTracker, trackerButton } from './telegram-tracker.js';
+import { emotionsUrl, toggleHabit, trackerButton } from './telegram-tracker.js';
 import type { Answer } from './telegram-calendar.js';
 
 const configSchema = z.object({
@@ -43,7 +43,9 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
     id: z.string(), from: user, data: z.string().regex(trackerButton),
     message: z.object({
       chat: privateChat, message_id: z.number().int(),
-      reply_markup: z.object({ inline_keyboard: z.array(z.array(z.object({ callback_data: z.string().optional() }))) }),
+      reply_markup: z.object({ inline_keyboard: z.array(z.array(z.object({
+        callback_data: z.string().optional(), web_app: z.unknown().optional(),
+      }))) }),
     }),
   });
   const updateSchema = z.array(z.object({
@@ -99,6 +101,11 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
       } catch { return { text: 'Не удалось расшифровать голосовое. Попробуй ещё раз или напиши текстом.' }; }
     }
     if (!text) return { text: 'Пришли текст или короткое голосовое.' };
+    const url = emotionsUrl();
+    if (url && /^\/?(?:эмоции|настроение|emotions)[.!?]?$/i.test(text)) {
+      followUp = undefined;
+      return { text: 'Открывай и отмечай.', keyboard: [[{ text: '💛 Отметить эмоции', web_app: { url } }]] };
+    }
     if (text.startsWith('/')) {
       followUp = undefined;
       return { text: 'Могу показать день, добавить, перенести или отменить встречу. Текст и голосовые для разбора отправляются в DeepSeek. Перед записью из голосового покажу, что услышала, и попрошу подтвердить.' };
@@ -135,6 +142,10 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
     }
   }
   const digest = digestLoop();
+  const menuUrl = emotionsUrl();
+  if (menuUrl) void telegram('setChatMenuButton', {
+    chat_id: chat, menu_button: { type: 'web_app', text: 'Эмоции', web_app: { url: menuUrl } },
+  }).catch(() => console.error('Не удалось добавить кнопку «Эмоции» в чат.'));
 
   let offset: number | undefined;
   console.log('Бот ждёт новые сообщения от владелицы в личном чате.');
@@ -156,8 +167,9 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
         const mark = trackerCallbackSchema.safeParse(update.callback_query);
         if (mark.success) {
           const { id, data, message: source } = mark.data;
-          const shown = source.reply_markup.inline_keyboard.flat().flatMap(button => button.callback_data ?? []);
-          const rows = await toggleTracker(data, shown).catch(() => undefined);
+          const buttons = source.reply_markup.inline_keyboard.flat();
+          const shown = buttons.flatMap(button => button.callback_data ?? []);
+          const rows = await toggleHabit(data, shown, buttons.some(button => button.web_app)).catch(() => undefined);
           const text = rows ? 'Готово' : rows === null ? 'Эта кнопка уже не действует.' : 'Не получилось сохранить. Попробуй ещё раз.';
           await telegram('answerCallbackQuery', { callback_query_id: id, text }).catch(() => undefined);
           if (rows) await telegram('editMessageReplyMarkup', {

@@ -1,4 +1,7 @@
 const endpoints = '/calendar/api/v1';
+let authorization: string | undefined;
+export function authorizeApi(value: string) { authorization = value; }
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -6,7 +9,10 @@ export class ApiError extends Error {
 export async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(endpoints + path, {
     method, signal,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    headers: {
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(authorization ? { Authorization: authorization } : {}),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {

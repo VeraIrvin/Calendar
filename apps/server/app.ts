@@ -15,6 +15,7 @@ import { calendarEntries, insertEvent, updateEvent, deleteEvent } from './calend
 import { registerSeries } from './series.js';
 import { registerGoals } from './goals.js';
 import { registerEmotions } from './emotions.js';
+import { telegramOwnerRequest } from './telegram-auth.js';
 import { readCycle, registerCycle } from './cycle.js';
 import { picoocEndpoint, registerPicoocIngest, registerWeight } from './weight.js';
 import { healthEndpoint, registerHealthIngest } from './health-steps.js';
@@ -48,6 +49,8 @@ const publicScheduleResponse = {
     } } },
   },
 };
+
+const telegramRoutes = new Set([prefix + '/emotions', prefix + '/emotions/:date']);
 
 const invalid = (reply: FastifyReply, message = 'Проверь данные и попробуй снова.') =>
   reply.code(400).send({ message });
@@ -153,6 +156,8 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
     await api.register(async calendar => {
       const currentDay = () => now().toZonedDateTimeISO(zone).toPlainDate();
       calendar.addHook('preHandler', async (request, reply) => {
+        // The Telegram Mini App signs in with its launch data and reaches nothing but emotions.
+        if (telegramRoutes.has(request.routeOptions.url ?? '') && telegramOwnerRequest(request.headers.authorization)) return;
         if (!await session(request)) return reply.code(401).send({ message: 'Войди, чтобы открыть календарь.' });
       });
       calendar.get('/months/:month', async (request, reply) => {
@@ -203,6 +208,8 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
     await app.register(files, { root: resolve('dist/web'), prefix: '/calendar/', index: false });
     app.get('/calendar', (_request, reply) => reply.redirect('/calendar/'));
     app.get('/calendar/', (_request, reply) => reply.header('Cache-Control', 'no-cache').sendFile('index.html'));
+    app.get('/calendar/emotions', (_request, reply) =>
+      reply.header('Cache-Control', 'no-cache').header('X-Robots-Tag', 'noindex').sendFile('emotions.html'));
     app.get('/tracker/', (_request, reply) => reply.redirect('/tracker'));
     app.get('/tracker', (_request, reply) =>
       reply.header('Cache-Control', 'no-cache').header('X-Robots-Tag', 'noindex').sendFile('index.html'));
