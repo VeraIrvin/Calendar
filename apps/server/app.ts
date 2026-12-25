@@ -8,13 +8,14 @@ import { createHash, randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
-import { month, monthGrid, oneOffInput, zone } from '../../packages/domain/calendar.js';
-import { projectSchedule } from '../../packages/domain/schedule.js';
+import { listTrips, localTime, month, monthGrid, oneOffInput, zone } from '../../packages/domain/calendar.js';
+import { atHome, projectSchedule } from '../../packages/domain/schedule.js';
 import { calendarWrite, pool, transaction } from './db.js';
 import { calendarEntries, insertEvent, updateEvent, deleteEvent } from './calendar-store.js';
 import { registerSeries } from './series.js';
 import { registerGoals } from './goals.js';
 import { registerEmotions } from './emotions.js';
+import { loadTrips } from './trips.js';
 import { telegramOwnerRequest } from './telegram-auth.js';
 import { readCycle, registerCycle } from './cycle.js';
 import { picoocEndpoint, registerPicoocIngest, registerWeight } from './weight.js';
@@ -62,6 +63,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
   origin: string; originAliases?: string[]; web?: boolean; log?: boolean; now?: () => Temporal.Instant;
   picoocTokenDigest?: string;
 }) {
+  loadTrips();
   const app = Fastify({ logger: log, bodyLimit: 16_384 });
   const allowedOrigins = new Set([origin, ...originAliases]);
   const sessionCookie = { path: '/calendar/', httpOnly: true, secure: origin.startsWith('https:'), sameSite: 'lax' as const };
@@ -120,12 +122,12 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
       });
       if (!created.rowCount) return reply.code(401).send({ message: 'Срок входа истёк. Попробуй снова.' });
       reply.setCookie(cookieName, token, { ...sessionCookie, maxAge: sessionSeconds });
-      return { username: owner.username };
+      return { username: owner.username, trips: listTrips() };
     });
 
     api.get('/auth/session', async (request, reply) => {
       const owner = await session(request);
-      return owner ?? reply.code(401).send({ message: 'Войди, чтобы открыть календарь.' });
+      return owner ? { ...owner, trips: listTrips() } : reply.code(401).send({ message: 'Войди, чтобы открыть календарь.' });
     });
     api.post('/auth/logout', async (request, reply) => {
       const token = request.cookies[cookieName];
@@ -148,13 +150,13 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
       const first = Temporal.PlainDate.from(selected + '-01');
       const last = first.with({ day: first.daysInMonth });
       const entries = await calendarEntries(first.toString(), last.toString());
-      return { month: selected, months, serverTime: serverTime.toString(), days: projectSchedule(first, entries) };
+      return { month: selected, months, serverTime: serverTime.toString(), days: projectSchedule(first, entries.map(atHome)) };
     });
 
     await registerHealthIngest(api);
     await registerPicoocIngest(api, now, picoocTokenDigest);
     await api.register(async calendar => {
-      const currentDay = () => now().toZonedDateTimeISO(zone).toPlainDate();
+      const currentDay = () => localTime(now()).toPlainDate();
       calendar.addHook('preHandler', async (request, reply) => {
         // The Telegram Mini App signs in with its launch data and reaches nothing but emotions.
         if (telegramRoutes.has(request.routeOptions.url ?? '') && telegramOwnerRequest(request.headers.authorization)) return;

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { asInstant, day, durationMinutes, endAfter, markerInput, nameOrEmojiMessage, recurrenceInput, seriesEventInput, seriesInput } from '../../packages/domain/calendar.js';
 import type { Color, Entry, EventInput, Intensity } from '../../packages/domain/calendar.js';
 import { calendarWrite, transaction } from './db.js';
+import { wallClock } from './trips.js';
 
 type Series = { id: string; version: number; color: Color; intensity: Intensity; emoji: string | null };
 type Schedule = { date: string; weekdays: number[] | null; weekInterval: number; monthDays: number[] | null; weekendToFriday: boolean };
@@ -70,8 +71,8 @@ export async function expandSeries(client: PoolClient, first: string, last: stri
       to_char(e.original_on, 'YYYY-MM-DD') AS original,
       to_char(e.starts_on, 'YYYY-MM-DD') AS date,
       to_char(e.ends_on, 'YYYY-MM-DD') AS "endDate",
-      to_char(e.starts_at AT TIME ZONE 'Europe/Moscow', 'HH24:MI') AS "startTime",
-      to_char(e.ends_at AT TIME ZONE 'Europe/Moscow', 'HH24:MI') AS "endTime"
+      ${wallClock('e.starts_at')} AS "startTime",
+      ${wallClock('e.ends_at')} AS "endTime"
     FROM planner_series_exception e JOIN planner_series s ON s.id = e.series_id
     JOIN LATERAL (
       SELECT weekdays, week_interval, month_days, weekend_to_friday FROM planner_series_rule

@@ -3,8 +3,8 @@ import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChevronDown, ChevronLeft, ChevronRight, Mountain, Pencil, Plus, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
-import { eventLabel, today } from '../../packages/domain/calendar.js';
-import type { Entry } from '../../packages/domain/calendar.js';
+import { eventLabel, setTrips, today } from '../../packages/domain/calendar.js';
+import type { Entry, Trip } from '../../packages/domain/calendar.js';
 import { cycleEmoji, cycleLabels } from '../../packages/domain/cycle.js';
 import type { CycleBand } from '../../packages/domain/cycle.js';
 import { SettingsButton } from './settings.js';
@@ -19,6 +19,7 @@ import { Schedule } from './schedule.js';
 import './style.css';
 
 const clock = (event: Entry) => event.kind === 'timed' ? `${event.startTime}–${event.endTime}` : 'Период';
+type Session = { username: string; trips: Trip[] };
 type Drop = { entry: Entry; source: string; target: string; copyId: string };
 
 function Login({ signedIn }: { signedIn: (user: string) => void }) {
@@ -30,9 +31,10 @@ function Login({ signedIn }: { signedIn: (user: string) => void }) {
     setBusy(true);
     setError('');
     try {
-      const session = await api<{ username: string }>('/auth/login', 'POST', {
+      const session = await api<Session>('/auth/login', 'POST', {
         username: data.get('username'), password: data.get('password'),
       });
+      setTrips(session.trips);
       signedIn(session.username);
     } catch (failure) {
       setError(description(failure));
@@ -279,8 +281,8 @@ function App({ tracker }: { tracker: boolean }) {
   const signOut = useRef(() => setUser(null)).current;
   useEffect(() => {
     const controller = new AbortController();
-    void api<{ username: string }>('/auth/session', 'GET', undefined, controller.signal)
-      .then(session => setUser(session.username))
+    void api<Session>('/auth/session', 'GET', undefined, controller.signal)
+      .then(session => { setTrips(session.trips); setUser(session.username); })
       .catch(failure => {
         if (controller.signal.aborted) return;
         if (failure instanceof ApiError && failure.status === 401) setUser(null);

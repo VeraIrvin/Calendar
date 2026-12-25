@@ -1,9 +1,19 @@
 import { Temporal } from '@js-temporal/polyfill';
+import { asInstant, zone } from './calendar.js';
 import type { Entry } from './calendar.js';
 
 type Slot = { start: string; end: string };
 export type ScheduleDay = { date: string; allDay: boolean; intervals: Slot[] };
 export type PublicSchedule = { month: string; months: string[]; serverTime: string; days: ScheduleDay[] };
+
+/** Guests always see home time, so the page does not reveal a trip. */
+export function atHome(entry: Entry): Entry {
+  if (entry.kind !== 'timed' || !entry.startTime || !entry.endTime) return entry;
+  const [start, end] = [asInstant(entry.date, entry.startTime), asInstant(entry.endDate, entry.endTime)]
+    .map(value => Temporal.Instant.from(value).toZonedDateTimeISO(zone));
+  const clock = (value: Temporal.ZonedDateTime) => value.toPlainTime().toString({ smallestUnit: 'minute' });
+  return { ...entry, date: start.toPlainDate().toString(), startTime: clock(start), endDate: end.toPlainDate().toString(), endTime: clock(end) };
+}
 
 export function projectSchedule(first: Temporal.PlainDate, entries: Entry[]): ScheduleDay[] {
   return Array.from({ length: first.daysInMonth }, (_, index) => {

@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
-import { zone } from '../../packages/domain/calendar.js';
+import { localTime } from '../../packages/domain/calendar.js';
 import { goalYear } from '../../packages/domain/goals.js';
 import type { WeightDay } from '../../packages/domain/weight.js';
 import { pool, transaction } from './db.js';
@@ -27,7 +27,7 @@ type Clock = () => Temporal.Instant;
 
 function measuredTime(input: string, now: Clock) {
   const instant = Temporal.Instant.from(input);
-  const date = instant.toZonedDateTimeISO(zone).toPlainDate();
+  const date = localTime(instant).toPlainDate();
   if (!goalYear.safeParse(date.year).success || Temporal.Instant.compare(instant, now().add({ minutes: 5 })) > 0) return null;
   return { date: date.toString(), time: instant.toString({ smallestUnit: 'millisecond' }) };
 }
@@ -74,7 +74,7 @@ export async function registerWeight(app: FastifyInstance, now: Clock) {
   const height = process.env.PLANNER_HEIGHT_CM ? heightInput.parse(process.env.PLANNER_HEIGHT_CM) : null;
 
   app.get('/weight', async () => {
-    const today = now().toZonedDateTimeISO(zone).toPlainDate().toString();
+    const today = localTime(now()).toPlainDate().toString();
     const { rows } = await pool.query<WeightDay>(`
       SELECT to_char(recorded_on, 'YYYY-MM-DD') AS date, min(kilograms)::float8 AS kilograms
       FROM planner_weight_measurement

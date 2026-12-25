@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { CalendarDays, Clock3, Repeat2, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
-import { colors, durationMinutes, endAfter, eventInput, intensities, maxWeekInterval, nameOrEmojiMessage, seriesEventInput, seriesInput, weekIntervalInput } from '../../packages/domain/calendar.js';
+import { asInstant, colors, durationMinutes, endAfter, eventInput, intensities, maxWeekInterval, nameOrEmojiMessage, placeAt, seriesEventInput, seriesInput, weekIntervalInput } from '../../packages/domain/calendar.js';
 import type { Color, Entry, EventInput, Intensity } from '../../packages/domain/calendar.js';
 import { api, ApiError, description } from './api.js';
 import { Dialog } from './dialog.js';
@@ -112,7 +112,8 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
   const scheduleDateLocked = !!series && scope === 'following';
   const dateLabel = date ? shortDate(date) + (period && last && last !== date ? ' — ' + shortDate(last) : '') : 'Выбрать дату';
   const daysUntilEnd = shownEnd ? Temporal.PlainDate.from(date).until(shownEnd.endDate).days : 0;
-  const timeLabel = shownEnd ? `${beginning}–${shownEnd.endTime}${daysUntilEnd ? ` (+${daysUntilEnd} дн.)` : ''} МСК` : '+ Время';
+  const place = (date && placeAt(Temporal.Instant.from(asInstant(date, beginning || '12:00')))) || 'МСК';
+  const timeLabel = shownEnd ? `${beginning}–${shownEnd.endTime}${daysUntilEnd ? ` (+${daysUntilEnd} дн.)` : ''} ${place}` : '+ Время';
   const repeatLabel = !repeat ? 'Повторить' : monthly ? 'Ежемесячно' : weekInterval === 1 ? 'Еженедельно' : weekInterval ? `Интервал ${weekInterval} нед.` : 'Повтор';
   const occurrenceUrl = series && `/series/${series.id}/occurrences/${series.originalDate}`;
 
@@ -267,7 +268,7 @@ export function Editor({ selected, entry, close, saved, unauthorized }: {
               setTime(value);
             }}>{value}</button>)}
         </div>
-        <label>Начало, МСК<input type="time" value={beginning} onChange={event => {
+        <label>Начало, {place}<input type="time" value={beginning} onChange={event => {
           if (shorthand) setTitle(shorthand[1]);
           setTime(event.target.value);
         }} /></label>

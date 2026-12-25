@@ -1,6 +1,6 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
-import { day, emojiInput, time, today, zone } from '../../packages/domain/calendar.js';
+import { day, emojiInput, localTime, time, today, zone } from '../../packages/domain/calendar.js';
 
 const draftSchema = z.object({
   intent: z.enum(['agenda', 'create_event', 'move_event', 'cancel_event', 'unknown']),
@@ -41,11 +41,11 @@ const completionSchema = z.object({
   choices: z.array(z.object({ finish_reason: z.literal('stop'), message: z.object({ content: z.string() }) })).min(1),
 });
 const prompt = `Ты разбираешь одно текстовое сообщение владелицы календаря Planner на русском.
-Дата сегодня передана отдельно по Москве. Верни только json с указанными полями.
+Дата сегодня передана отдельно по местному времени владелицы. Верни только json с указанными полями.
 intent: agenda (посмотреть события конкретного дня), create_event, move_event, cancel_event или unknown.
 Фраза с датой и названием встречи, например «20 декабря встреча с Вероникой», означает create_event даже без слова «добавь».
 date и time — дата и время просмотра, создания или исходной встречи. newDate и newTime — только для переноса.
-Форматы YYYY-MM-DD и HH:mm. Относительные даты считай от переданной даты.
+Форматы YYYY-MM-DD и HH:mm. Часовые пояса не пересчитывай: записывай время как названо. Относительные даты считай от переданной даты.
 Для agenda без даты используй сегодняшний день. Если день недели и число противоречат друг другу, задай вопрос.
 title — название события словами из сообщения, без слов-команд, в именительном падеже: «добавь встречу с Вероникой» → «встреча с Вероникой». Не выдумывай название, дату, время или длительность.
 allDay = true только если прямо сказано «без времени» или «весь день».
@@ -64,6 +64,20 @@ question заполняй одним коротким уточнением то�
 Пример json для «перенеси йогу с завтра на среду» при today=2026-12-21 (понедельник): date — откуда, newDate — куда:
 {"intent":"move_event","title":"йога","date":"2026-12-22","time":null,"newDate":"2026-12-23","newTime":null,"durationMinutes":null,"allDay":false,"emoji":null,"question":null}`;
 
+/** «в 14 по Москве» said on a trip becomes the local time of the owner. */
+export function fromMoscow(draft: Draft, message: string): Draft {
+  if (!/(?:^|[^\p{L}])(?:по москве|по московскому|мск)(?!\p{L})/iu.test(message)) return draft;
+  const convert = (date: string | null, time: string | null) => {
+    if (!date || !time) return { date, time };
+    const instant = Temporal.PlainDateTime.from(`${date}T${time}`).toZonedDateTime(zone).toInstant();
+    const local = localTime(instant);
+    return { date: local.toPlainDate().toString(), time: local.toPlainTime().toString({ smallestUnit: 'minute' }) };
+  };
+  const from = convert(draft.date, draft.time);
+  const to = convert(draft.newDate ?? draft.date, draft.newTime);
+  return { ...draft, ...from, ...(draft.newTime && to.date && { newDate: to.date, newTime: to.time }) };
+}
+
 export async function parseTelegramIntent(message: string, key: string, date = today().toString(),
   context?: { previousCommand: string; question: string }): Promise<Draft> {
   const response = await fetch('https://api.deepseek.com/chat/completions', {
@@ -76,14 +90,14 @@ export async function parseTelegramIntent(message: string, key: string, date = t
       messages: [
         { role: 'system', content: prompt },
         { role: 'user', content: JSON.stringify({ today: date,
-          weekday: Temporal.PlainDate.from(date).toLocaleString('ru-RU', { weekday: 'long' }), timeZone: zone, message, ...context }) },
+          weekday: Temporal.PlainDate.from(date).toLocaleString('ru-RU', { weekday: 'long' }), message, ...context }) },
       ],
     }),
   });
   if (!response.ok) throw new Error('DeepSeek HTTP ' + response.status);
   const completion = completionSchema.parse(await response.json());
-  const draft = draftSchema.parse(JSON.parse(completion.choices[0].message.content));
   const source = message + '\n' + (context?.previousCommand ?? '');
+  const draft = fromMoscow(draftSchema.parse(JSON.parse(completion.choices[0].message.content)), source);
   return draft.title && !groundedTitle(source, draft.title) ? { ...draft, title: null } : draft;
 }
 

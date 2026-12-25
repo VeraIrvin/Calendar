@@ -1,5 +1,5 @@
 import { Temporal } from '@js-temporal/polyfill';
-import { zone } from '../../packages/domain/calendar.js';
+import { localTime } from '../../packages/domain/calendar.js';
 import { pool, transaction } from './db.js';
 import { agendaLines } from './telegram-calendar.js';
 import type { Answer } from './telegram-calendar.js';
@@ -21,9 +21,9 @@ export const digests: Digest[] = [
   { kind: 'evening', from: 21, until: 24, build: date => trackerQuestions(date.toString()) },
 ];
 
-/** Sends every digest whose Moscow time window is open, once a day each. A failed send is retried on the next call. */
+/** Sends every digest whose local time window is open, once a day each. A failed send is retried on the next call. */
 export async function sendDueDigests(send: Send, now = Temporal.Now.instant()) {
-  const moment = now.toZonedDateTimeISO(zone);
+  const moment = localTime(now);
   const date = moment.toPlainDate();
   const failures: unknown[] = [];
   for (const { kind, build } of digests.filter(item => moment.hour >= item.from && moment.hour < item.until)) {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Temporal } from '@js-temporal/polyfill';
 import { LogOut } from 'lucide-react';
-import { zone } from '../../packages/domain/calendar.js';
+import { localTime, placeAt } from '../../packages/domain/calendar.js';
 import { api, description } from './api.js';
 
 export const cap = (text: string) => text[0].toUpperCase() + text.slice(1);
@@ -18,13 +18,13 @@ export function LogoutButton({ signedOut, onError }: { signedOut: () => void; on
 }
 
 export function MoscowClock({ setCurrent, offset = 0 }: { setCurrent: (date: Temporal.PlainDate) => void; offset?: number }) {
-  const [now, setNow] = useState(() => Temporal.Instant.fromEpochMilliseconds(Date.now() + offset).toZonedDateTimeISO(zone));
+  const [now, setNow] = useState(() => localTime(Temporal.Instant.fromEpochMilliseconds(Date.now() + offset)));
   const lastDate = useRef(now.toPlainDate());
   useEffect(() => {
     let timer: number;
     function tick() {
       window.clearTimeout(timer);
-      const current = Temporal.Instant.fromEpochMilliseconds(Date.now() + offset).toZonedDateTimeISO(zone);
+      const current = localTime(Temporal.Instant.fromEpochMilliseconds(Date.now() + offset));
       const date = current.toPlainDate();
       if (!date.equals(lastDate.current)) {
         lastDate.current = date;
@@ -42,6 +42,6 @@ export function MoscowClock({ setCurrent, offset = 0 }: { setCurrent: (date: Tem
   }, [offset, setCurrent]);
   return <time className="moscow-clock" dateTime={now.toString({ timeZoneName: 'never', smallestUnit: 'second' })}>
     <span>{cap(now.toPlainDate().toLocaleString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' }))}</span>
-    <span>{now.toPlainTime().toString({ smallestUnit: 'second' })} МСК</span>
+    <span>{now.toPlainTime().toString({ smallestUnit: 'second' })} {placeAt(now.toInstant()) ?? 'МСК'}</span>
   </time>;
 }
