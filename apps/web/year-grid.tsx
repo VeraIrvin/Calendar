@@ -1,6 +1,8 @@
+import { useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
+import { today } from '../../packages/domain/calendar.js';
 import { cap } from './calendar-header.js';
 import './emotions.css';
 
@@ -20,7 +22,19 @@ export function TrackerYearNav({ year, label, move }: { year: number; label: str
 export function TrackerYearGrid({ year, label, cell }: {
   year: number; label: string; cell: (date: Temporal.PlainDate) => ReactNode;
 }) {
-  return <div className="emotion-table-scroll" tabIndex={0} role="region" aria-label={label}>
+  const scroller = useRef<HTMLDivElement>(null);
+
+  // On a phone the table is wider than the screen, so it opens on the column of the current day.
+  useLayoutEffect(() => {
+    const node = scroller.current;
+    const [corner, ...columns] = node?.querySelectorAll<HTMLElement>('thead tr > *') ?? [];
+    const column = columns[today().day - 1];
+    if (!node || !corner || !column) return;
+    const room = node.clientWidth - corner.offsetWidth;
+    node.scrollLeft = column.offsetLeft - corner.offsetWidth - (room - column.offsetWidth) / 2;
+  }, []);
+
+  return <div ref={scroller} className="emotion-table-scroll" tabIndex={0} role="region" aria-label={label}>
     <table className="emotion-table">
       <thead><tr><td />{numbers.map(day => <th scope="col" key={day}>{day}</th>)}</tr></thead>
       <tbody>

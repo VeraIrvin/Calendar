@@ -10,7 +10,7 @@
 .emotion-table-scroll { width: 100%; overflow-x: auto; padding: 2px; }
 .emotion-table { width: 100%; min-width: 930px; border-spacing: 3px; table-layout: fixed; text-align: center; }
 .emotion-table th { font-size: 11px; font-weight: 650; color: #51645c; }
-.emotion-table th:first-child, .emotion-table thead td:first-child { position: sticky; left: 0; z-index: 1; width: 53px; padding: 0 4px; background: #fff; text-align: left; }
+.emotion-table th:first-child, .emotion-table thead td:first-child { position: sticky; left: -2px; z-index: 1; width: 53px; padding: 0 4px; background: #fff; text-align: left; }
 .emotion-table td { padding: 0; }
 .emotion-cell {
   position: relative; display: flex; width: 100%; aspect-ratio: 1; overflow: hidden; padding: 0;

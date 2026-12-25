@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from 'react';
+import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { day, today } from '../../packages/domain/calendar.js';
 import { authorizeApi } from './api.js';
@@ -35,9 +35,6 @@ const date = requested.success && requested.data <= current.toString() ? request
 function EmotionsApp() {
   const [denied, setDenied] = useState(!launchData);
   const [deny] = useState(() => () => setDenied(true));
-  useEffect(() => {
-    if (!denied) document.querySelector('.emotion-cell[aria-current=date]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
-  }, [denied]);
   if (denied) return <main className="emotions-app-denied">
     <h1>Эмоции</h1><p>Закрой это окно и открой его заново кнопкой «Эмоции» в чате с ботом.</p>
   </main>;
