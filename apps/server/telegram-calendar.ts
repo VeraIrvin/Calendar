@@ -6,6 +6,8 @@ import type { Color, Entry, EventInput } from '../../packages/domain/calendar.js
 import { withCalendarMarkers } from './calendar-settings.js';
 import { calendarEntries, deleteEvent, insertEvent, readCalendarEntries, updateEvent } from './calendar-store.js';
 import { calendarWrite } from './db.js';
+import { undoCycle } from './telegram-cycle.js';
+import type { CycleAction } from './telegram-cycle.js';
 import { mentions } from './telegram-intent.js';
 import type { Draft } from './telegram-intent.js';
 
@@ -13,7 +15,7 @@ type Action = { kind: 'create'; id: string; event: EventInput }
   | { kind: 'move'; original: Entry; event: EventInput }
   | { kind: 'cancel'; original: Entry };
 type Overlap = { id: string; version: number; label: string };
-type Record = { action: Action; overlaps: Overlap[]; revision: number; state: 'pending' | 'saved' | 'skipped' | 'undone'; result: Answer | null; expired: boolean };
+type Record = { action: Action | CycleAction; overlaps: Overlap[]; revision: number; state: 'pending' | 'saved' | 'skipped' | 'undone'; result: Answer | null; expired: boolean };
 export type Button = { text: string } & ({ callback_data: string } | { url: string } | { web_app: { url: string } });
 export type Answer = { text: string; buttons?: { text: string; callback_data: string }[]; keyboard?: Button[][]; clarify?: boolean };
 
@@ -194,6 +196,13 @@ export function telegramDecision(update: number, decision: 'save' | 'skip' | 'un
     const stored = await command(client, update);
     if (!stored?.action || stored.expired) return { text: 'Срок действия кнопки истёк. Отправь команду заново.' };
     const { action } = stored;
+    if (action.kind === 'cycle') {
+      if (decision !== 'undo' || stored.state !== 'saved') return { text: 'Эта кнопка уже не действует.' };
+      await undoCycle(client, action);
+      const result = { text: action.marked ? 'Отметки о месячных сняты обратно.' : 'Отметки о месячных вернула.' };
+      await client.query("UPDATE planner_telegram_command SET state='undone', result=$2 WHERE update_id=$1", [update, result]);
+      return result;
+    }
     if (decision === 'undo' && stored.state === 'saved') {
       const undone = action.kind === 'create' ? await deleteEvent(client, action.id, 1)
         : action.kind === 'move' ? await updateEvent(client, action.original.id, action.original.version + 1, writableFields(action.original))

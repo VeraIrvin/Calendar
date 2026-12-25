@@ -5,7 +5,8 @@ import { hash } from '@node-rs/argon2';
 import { Temporal } from '@js-temporal/polyfill';
 import { buildApp } from './app.js';
 import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
-import { cycleMessage, sendDueDigests } from './telegram-digest.js';
+import { sendDueDigests } from './telegram-digest.js';
+import { cycleMessage, executeCycleCommand, parseCycleText } from './telegram-cycle.js';
 import { toggleHabit, trackerQuestions } from './telegram-tracker.js';
 import { cycleStatus } from '../../packages/domain/cycle.js';
 import type { Draft } from './telegram-intent.js';
@@ -1149,4 +1150,77 @@ test('Telegram Mini App reaches only emotions with fresh launch data signed for 
   assert.equal(written.statusCode, 200);
   process.env.TELEGRAM_BOT_ENABLED = '';
   assert.equal(await read(sign(42)), 401);
+});
+
+test('phrases about periods are understood locally', () => {
+  const today = Temporal.PlainDate.from('2026-12-25'); // Friday
+  const read = (text: string, pending?: 'mark' | 'unmark') => {
+    const intent = parseCycleText(text, today, pending);
+    if (!intent) return null;
+    if (intent.kind === 'end') return 'end ' + intent.last.toString().slice(5);
+    return 'dates' in intent ? `${intent.kind} ${intent.problem ?? intent.dates.map(date => date.toString().slice(5)).join(' ')}` : intent.kind;
+  };
+  const cases: [string, string | null][] = [
+    ['У меня начались месячные', 'mark 12-25'],
+    ['месячные', 'mark 12-25'],
+    ['месячные начались вчера', 'mark 12-24 12-25'],
+    ['Месячные пришли 2 дня назад', 'mark 12-23 12-24 12-25'],
+    ['месячные начались в среду', 'mark 12-23 12-24 12-25'],
+    ['отметь месячные вчера', 'mark 12-24'],
+    ['отметь месячные за 20 и 21 декабря', 'mark 12-20 12-21'],
+    ['отметь месячные с 20 по 23 декабря', 'mark 12-20 12-21 12-22 12-23'],
+    ['поставь месячные 20-22 декабря', 'mark 12-20 12-21 12-22'],
+    ['месячные с 30 ноября по 2 декабря', 'mark 11-30 12-01 12-02'],
+    ['месячные с 23 декабря', 'mark 12-23 12-24 12-25'],
+    ['отметь месячные 24.12', 'mark 12-24'],
+    ['сними месячные за сегодня', 'unmark 12-25'],
+    ['убери отметку о месячных за 20 и 21 декабря', 'unmark 12-20 12-21'],
+    ['сними месячные с 20 по 22 декабря', 'unmark 12-20 12-21 12-22'],
+    ['убери месячные', 'unmark 12-25'],
+    ['месячные не начались', 'unmark 12-25'],
+    ['вчера месячных не было', 'unmark 12-24'],
+    ['убери месячные за декабрь', 'unmark missing'],
+    ['месячные начнутся завтра, отметь', 'mark future'],
+    ['отметь месячные с 1 по 25 декабря', 'mark long'],
+    ['какой у меня день цикла?', 'status'],
+    ['когда у меня месячные', 'status'],
+    ['месячные закончились', 'end 12-24'],
+    ['месячные закончились 23 декабря', 'end 12-23'],
+    ['поставь завтра в 14:00 поход в банк', null],
+    ['завтра в 19 лекция из цикла про искусство', null],
+  ];
+  for (const [text, expected] of cases) assert.equal(read(text), expected, text);
+  assert.equal(read('за 20 декабря', 'unmark'), 'unmark 12-20');
+  assert.equal(read('завтра в 12 стоматолог', 'unmark'), null);
+});
+
+test('Telegram marks and clears period days and undo touches only what changed', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const today = Temporal.PlainDate.from('1950-05-05');
+  const baseId = Date.now() + 3000;
+  const clear = () => pool.query("DELETE FROM planner_cycle_day WHERE recorded_on BETWEEN '1950-05-01' AND '1950-05-31'");
+  await clear();
+  t.after(async () => {
+    await clear();
+    await pool.query('DELETE FROM planner_telegram_command WHERE update_id BETWEEN $1 AND $2', [baseId, baseId + 9]);
+  });
+  const stored = async () => (await pool.query(
+    "SELECT to_char(recorded_on,'DD') AS day FROM planner_cycle_day WHERE recorded_on BETWEEN '1950-05-01' AND '1950-05-31' ORDER BY 1")).rows.map(row => row.day).join(' ');
+  const say = (offset: number, text: string) => executeCycleCommand(baseId + offset, parseCycleText(text, today)!, today);
+  assert.match((await say(0, 'месячные')).text, /5 мая/);
+  assert.match((await say(1, 'месячные начались 3 мая')).text, /3–4 мая/);
+  assert.equal(await stored(), '03 04 05');
+  await say(1, 'месячные начались 3 мая');
+  assert.match((await say(2, 'отметь месячные 4 мая')).text, /уже отмечены/);
+  await telegramDecision(baseId + 1, 'undo');
+  assert.equal(await stored(), '05');
+  assert.match((await say(3, 'сними месячные')).text, /Сняла/);
+  assert.equal(await stored(), '');
+  assert.match((await telegramDecision(baseId + 3, 'undo')).text, /вернула/);
+  assert.equal(await stored(), '05');
+  assert.match((await telegramDecision(baseId + 3, 'undo')).text, /не действует/);
+  const later = Temporal.PlainDate.from('1950-05-10');
+  assert.match((await executeCycleCommand(baseId + 4, parseCycleText('месячные закончились', later)!, later)).text, /6–9 мая/);
+  assert.equal(await stored(), '05 06 07 08 09');
 });

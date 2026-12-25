@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { zone } from '../../packages/domain/calendar.js';
 import { parseTelegramIntent, transcribeTelegramVoice } from './telegram-intent.js';
 import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
+import { executeCycleCommand, parseCycleText } from './telegram-cycle.js';
 import { sendDueDigests } from './telegram-digest.js';
 import { emotionsUrl, toggleHabit, trackerButton } from './telegram-tracker.js';
 import type { Answer } from './telegram-calendar.js';
@@ -89,6 +90,7 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
   }
 
   let followUp: { previousCommand: string; question: string; date: string; voice: boolean; expires: number } | undefined;
+  let cycleQuestion: { kind: 'mark' | 'unmark'; expires: number } | undefined;
   async function answer(update: number, message: z.infer<typeof messageSchema>): Promise<Answer> {
     const voice = message.voice;
     let text = message.text;
@@ -106,13 +108,22 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
       followUp = undefined;
       return { text: 'Открывай и отмечай.', keyboard: [[{ text: '💛 Отметить эмоции', web_app: { url } }]] };
     }
+    const sentOn = Temporal.Instant.fromEpochMilliseconds(message.date * 1000).toZonedDateTimeISO(zone).toPlainDate();
+    const cycle = parseCycleText(text, sentOn, cycleQuestion && cycleQuestion.expires > Date.now() ? cycleQuestion.kind : undefined);
+    cycleQuestion = undefined;
+    if (cycle) {
+      // Health details are parsed here and never reach the language model.
+      followUp = undefined;
+      const result = await executeCycleCommand(update, cycle, sentOn);
+      if (result.clarify && (cycle.kind === 'mark' || cycle.kind === 'unmark')) cycleQuestion = { kind: cycle.kind, expires: Date.now() + 10 * 60_000 };
+      return voice ? { ...result, text: `Расслышала: «${text}».\n\n${result.text}` } : result;
+    }
     if (text.startsWith('/')) {
       followUp = undefined;
-      return { text: 'Могу показать день, добавить, перенести или отменить встречу. Текст и голосовые для разбора отправляются в DeepSeek. Перед записью из голосового покажу, что услышала, и попрошу подтвердить.' };
+      return { text: 'Могу показать день, добавить, перенести или отменить встречу, а ещё отметить или снять месячные. Текст и голосовые для разбора отправляются в DeepSeek. Перед записью из голосового покажу, что услышала, и попрошу подтвердить.' };
     }
     const context = followUp && followUp.expires > Date.now() ? followUp : undefined;
-    const date = context?.date ?? Temporal.Instant.fromEpochMilliseconds(message.date * 1000)
-      .toZonedDateTimeISO(zone).toPlainDate().toString();
+    const date = context?.date ?? sentOn.toString();
     let draft;
     try {
       draft = await parseTelegramIntent(text, key, date, context && {
