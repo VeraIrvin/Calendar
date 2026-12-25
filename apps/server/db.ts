@@ -273,6 +273,11 @@ const migrations = [`
     result jsonb,
     created_at timestamptz NOT NULL DEFAULT now()
   );
+`, `
+  CREATE TABLE planner_telegram_digest (
+    day date PRIMARY KEY,
+    sent_at timestamptz NOT NULL DEFAULT now()
+  );
 `];
 
 export async function migrate() {

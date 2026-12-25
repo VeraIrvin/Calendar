@@ -3,7 +3,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 import { zone } from '../../packages/domain/calendar.js';
 import { parseTelegramIntent, transcribeTelegramVoice } from './telegram-intent.js';
-import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
+import { executeTelegramCommand, sendMorningDigest, telegramDecision } from './telegram-calendar.js';
 import type { Answer } from './telegram-calendar.js';
 
 const configSchema = z.object({
@@ -119,6 +119,14 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
     });
   }
 
+  async function digestLoop() {
+    while (!signal.aborted) {
+      await sendMorningDigest(send).catch(() => console.error('Не удалось отправить утреннюю сводку. Повторим через минуту.'));
+      await delay(60_000 - Date.now() % 60_000, undefined, { signal }).catch(() => undefined);
+    }
+  }
+  const digest = digestLoop();
+
   let offset: number | undefined;
   console.log('Бот ждёт новые сообщения от владелицы в личном чате.');
   while (!signal.aborted) {
@@ -151,4 +159,5 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
       await delay(status.includes('401') ? 60_000 : 3000, undefined, { signal }).catch(() => undefined);
     }
   }
+  await digest;
 }

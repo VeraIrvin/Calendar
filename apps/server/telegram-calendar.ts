@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { Temporal } from '@js-temporal/polyfill';
-import { asInstant, durationMinutes, endAfter, eventLabel, oneOffInput, today, visibleEnd } from '../../packages/domain/calendar.js';
-import type { Entry, EventInput } from '../../packages/domain/calendar.js';
+import { asInstant, durationMinutes, endAfter, eventLabel, oneOffInput, today, visibleEnd, zone } from '../../packages/domain/calendar.js';
+import type { Color, Entry, EventInput } from '../../packages/domain/calendar.js';
 import { withCalendarMarkers } from './calendar-settings.js';
 import { calendarEntries, deleteEvent, insertEvent, readCalendarEntries, updateEvent } from './calendar-store.js';
-import { calendarWrite } from './db.js';
+import { calendarWrite, pool, transaction } from './db.js';
 import { mentions } from './telegram-intent.js';
 import type { Draft } from './telegram-intent.js';
 
@@ -29,6 +29,21 @@ const describe = (event: EventInput) => {
   return event.kind === 'timed' ? `${dateLabel(event.date)}, ${event.startTime}–${end}${event.endTime}${moscow}`
     : event.kind === 'period' ? `${dateLabel(event.date)} — ${dateLabel(event.endDate ?? event.date)}` : dateLabel(event.date);
 };
+
+const named = (event: EventInput) => (event.emoji ? event.emoji + ' ' : '') + `«${event.title}»`;
+
+// Reuses the look of the latest similar event, e.g. «массаж у Ани» takes 💆‍♀️ from «Массаж».
+async function familiarLook(client: PoolClient, title: string) {
+  const { rows } = await client.query<{ title: string; emoji: string; color: Color }>(`
+    SELECT title, emoji, color FROM (
+      SELECT title, emoji, color, starts_on FROM planner_event
+      UNION ALL
+      SELECT rule.title, series.emoji, series.color, rule.starts_on
+      FROM planner_series series JOIN planner_series_rule rule ON rule.series_id = series.id
+    ) past WHERE emoji IS NOT NULL AND title <> '' ORDER BY starts_on DESC
+  `);
+  return rows.find(past => mentions(title, past.title));
+}
 
 function writableFields(entry: Entry): EventInput {
   const { id, version, calendarMarker, series, startTime, endTime, ...fields } = entry;
@@ -56,7 +71,7 @@ function confirm(update: number, action: Action, overlaps: Overlap[], revision =
   const verb = { create: 'Добавить', move: 'Перенести', cancel: 'Отменить' }[action.kind];
   const conflict = overlaps.length ? '\n\nПересечения:\n' + overlaps.slice(0, 5).map(item => '• ' + item.label).join('\n') : '';
   return {
-    text: `${verb} «${event.title}» · ${describe(event)}?${conflict}`,
+    text: `${verb} ${named(event)} · ${describe(event)}?${conflict}`,
     buttons: [
       { text: action.kind === 'cancel' ? 'Да, отменить встречу' : 'Сохранить', callback_data: `save:${update}:${revision}` },
       { text: 'Пропустить', callback_data: 'skip:' + update },
@@ -71,7 +86,7 @@ async function apply(client: PoolClient, update: number, action: Action): Promis
   const event = action.kind === 'cancel' ? action.original : action.event;
   const label = { create: 'Добавила', move: 'Перенесла', cancel: 'Отменила' }[action.kind];
   const result: Answer = change ? {
-    text: `${label}: «${event.title}» · ${describe(event)}.`,
+    text: `${label}: ${named(event)} · ${describe(event)}.`,
     buttons: [{ text: 'Отменить действие', callback_data: 'undo:' + update }],
   } : { text: 'Событие уже изменилось. Повтори команду с актуальными данными.' };
   await client.query('UPDATE planner_telegram_command SET state=$2, result=$3 WHERE update_id=$1',
@@ -87,21 +102,44 @@ async function command(client: PoolClient, update: number) {
   return rows[0];
 }
 
+async function agendaLines(date: string) {
+  const entries = await withCalendarMarkers(await calendarEntries(date, date), date, date);
+  const listed = entries.filter(entry => visibleEnd(entry) >= date).sort((a, b) =>
+    (a.startTime ?? '').localeCompare(b.startTime ?? '') || a.title.localeCompare(b.title, 'ru'));
+  const lines = listed.slice(0, 20).map(item => {
+    const emoji = item.title ? item.series?.emoji ?? item.emoji : null;
+    const when = item.kind === 'note' ? '' : item.kind === 'timed' && item.date === date && item.endDate === date
+      ? ` · ${item.startTime}–${item.endTime}` : ' · ' + describe(item);
+    return `• ${emoji ? emoji + ' ' : ''}${eventLabel(item)}${when}`;
+  });
+  if (listed.length > lines.length) lines.push(`Ещё событий: ${listed.length - lines.length}.`);
+  return lines.join('\n');
+}
+
+/** Sends the day's plan once, between 9:00 and noon in Moscow. A failed send is retried on the next call. */
+export async function sendMorningDigest(send: (answer: Answer) => Promise<unknown>, now = Temporal.Now.instant()) {
+  const moment = now.toZonedDateTimeISO(zone);
+  if (moment.hour < 9 || moment.hour >= 12) return false;
+  const date = moment.toPlainDate();
+  const sent = await pool.query('SELECT 1 FROM planner_telegram_digest WHERE day=$1', [date.toString()]);
+  if (sent.rowCount) return false;
+  const lines = await agendaLines(date.toString());
+  const heading = date.toLocaleString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+  return transaction(async client => {
+    const claimed = await client.query('INSERT INTO planner_telegram_digest(day) VALUES ($1) ON CONFLICT DO NOTHING', [date.toString()]);
+    if (!claimed.rowCount) return false;
+    await send({ text: `Доброе утро! Сегодня ${heading}.\n\n${lines || 'Дел в календаре нет.'}` });
+    return true;
+  });
+}
+
 export async function executeTelegramCommand(update: number, draft: Draft, voice = false): Promise<Answer> {
   if (draft.question) return ask(draft.question);
   if (draft.intent === 'unknown') return { text: 'Могу показать день, добавить, перенести или отменить встречу.' };
   if (draft.intent === 'agenda') {
     if (!draft.date) return ask('За какой день показать события?');
-    const date = draft.date;
-    const entries = await withCalendarMarkers(await calendarEntries(date, date), date, date);
-    const listed = entries.filter(entry => visibleEnd(entry) >= date).sort((a, b) =>
-      (a.startTime ?? '').localeCompare(b.startTime ?? '') || a.title.localeCompare(b.title, 'ru'));
-    if (!listed.length) return { text: `${dateLabel(date)}: свободный день.` };
-    const lines = listed.slice(0, 20).map(item => '• ' + eventLabel(item) +
-      (item.kind === 'note' ? '' : item.kind === 'timed' && item.date === date && item.endDate === date
-        ? ` · ${item.startTime}–${item.endTime}` : ' · ' + describe(item)));
-    const remaining = listed.length > lines.length ? `\nЕщё событий: ${listed.length - lines.length}.` : '';
-    return { text: `${dateLabel(date)}\n${lines.join('\n')}${remaining}` };
+    const lines = await agendaLines(draft.date);
+    return { text: lines ? `${dateLabel(draft.date)}\n${lines}` : `${dateLabel(draft.date)}: свободный день.` };
   }
   if (!draft.title) return ask('Как называется событие?');
   if (!draft.date) return ask(draft.intent === 'create_event' ? 'На какую дату поставить событие?' : 'На какой день сейчас записано событие?');
@@ -123,8 +161,11 @@ export async function executeTelegramCommand(update: number, draft: Draft, voice
     if (existing) return existing.result ?? { text: 'Эта команда уже обработана.' };
     let action: Action;
     let inexact = false;
-    if (event) action = { kind: 'create', id: randomUUID(), event };
-    else {
+    if (event) {
+      const familiar = await familiarLook(client, title);
+      action = { kind: 'create', id: randomUUID(), event: { ...event,
+        emoji: familiar?.emoji ?? draft.emoji ?? null, color: familiar?.color ?? event.color } };
+    } else {
       const candidates = (await readCalendarEntries(client, date, date)).filter(item =>
         item.date === date && (!draft.time || item.startTime === draft.time));
       let match = candidates.filter(item => item.title.toLocaleLowerCase('ru').includes(title.toLocaleLowerCase('ru')));

@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
 import { Temporal } from '@js-temporal/polyfill';
 import { buildApp } from './app.js';
-import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
+import { executeTelegramCommand, sendMorningDigest, telegramDecision } from './telegram-calendar.js';
 import type { Draft } from './telegram-intent.js';
 import { migrate, pool } from './db.js';
 import { asInstant, monthGrid } from '../../packages/domain/calendar.js';
@@ -1016,4 +1016,48 @@ test('Telegram finds events across Russian case endings, confirms the match and 
   assert.match((await telegramDecision(baseId + 3, 'undo')).text, /отменено/);
   assert.deepEqual(await stored(), ['2092-04-10 19:00']);
   assert.match((await executeTelegramCommand(baseId + 4, { ...cancel, title: 'стоматолог' })).text, /не нашла/);
+});
+
+test('Telegram events reuse a familiar emoji and color and otherwise keep the suggested emoji', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const word = 'процедура' + randomUUID().replaceAll('-', '').slice(0, 8);
+  const baseId = Date.now() + 2000;
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_event WHERE title LIKE $1', [`%${word}%`]);
+    await pool.query('DELETE FROM planner_telegram_command WHERE update_id BETWEEN $1 AND $2', [baseId, baseId + 9]);
+  });
+  const draft: Draft = {
+    intent: 'create_event', title: word, date: '2092-06-10', time: '10:00', newDate: null, newTime: null,
+    durationMinutes: null, allDay: false, emoji: '🏦', question: null,
+  };
+  const look = async (title: string) => (await pool.query('SELECT emoji, color FROM planner_event WHERE title=$1', [title])).rows[0];
+  assert.match((await executeTelegramCommand(baseId, draft)).text, /🏦/);
+  assert.deepEqual(await look(word), { emoji: '🏦', color: 'violet' });
+  await pool.query("UPDATE planner_event SET emoji='💅', color='green' WHERE title=$1", [word]);
+  const similar = `${word} у Ани`;
+  await executeTelegramCommand(baseId + 1, { ...draft, title: similar, time: '12:00' });
+  assert.deepEqual(await look(similar), { emoji: '💅', color: 'green' });
+  assert.match((await executeTelegramCommand(baseId + 2, { ...draft, intent: 'agenda' })).text, /💅/);
+});
+
+test('Telegram morning digest goes out once from 9:00 Moscow time and retries after a failed send', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const id = randomUUID();
+  const clear = () => pool.query("DELETE FROM planner_telegram_digest WHERE day IN ('2092-07-10','2092-07-11')");
+  await clear();
+  t.after(async () => { await clear(); await pool.query('DELETE FROM planner_event WHERE id=$1', [id]); });
+  await pool.query(`INSERT INTO planner_event(id,title,kind,starts_on,ends_on,starts_at,ends_at,color,emoji,notes)
+    VALUES ($1,'Банк','timed','2092-07-10','2092-07-10','2092-07-10T11:00:00Z','2092-07-10T12:00:00Z','violet','🏦','')`, [id]);
+  const texts: string[] = [];
+  const send = async (answer: { text: string }) => { texts.push(answer.text); };
+  const at = (value: string) => Temporal.Instant.from(value);
+  assert.equal(await sendMorningDigest(send, at('2092-07-10T05:59:00Z')), false);
+  await assert.rejects(sendMorningDigest(async () => { throw new Error('offline'); }, at('2092-07-10T06:00:00Z')));
+  assert.equal(await sendMorningDigest(send, at('2092-07-10T06:01:00Z')), true);
+  assert.equal(await sendMorningDigest(send, at('2092-07-10T06:02:00Z')), false);
+  assert.equal(await sendMorningDigest(send, at('2092-07-11T09:00:00Z')), false);
+  assert.equal(texts.length, 1);
+  assert.match(texts[0], /Доброе утро! Сегодня .*10 июля[^]*🏦 Банк · 14:00–15:00/);
 });
