@@ -13,7 +13,7 @@ import { pool, transaction } from './db.js';
 const params = z.object({ id: z.uuid() });
 const planParams = params.extend({ month });
 const version = z.number().int().min(1).max(2_147_483_646);
-const createExpense = z.object({ id: z.uuid(), expense: expenseInput }).strict();
+const createExpense = z.object({ id: z.uuid(), from: month.optional(), expense: expenseInput }).strict();
 const updateExpense = z.object({ version, expense: expenseInput }).strict();
 const removeExpense = z.object({ version }).strict();
 const history = 24;
@@ -24,18 +24,18 @@ const invalid = (reply: FastifyReply, error?: z.ZodError) => reply.code(400).sen
 });
 const conflict = (reply: FastifyReply) => reply.code(409).send({ message: 'Запись уже изменилась. Открой её заново.' });
 
-const expenseColumns = `id, title, emoji, kind, amount::float8 AS amount, times, due_day AS "dueDay", every_months AS "everyMonths",
+const expenseColumns = `id, title, emoji, kind, split, uncertain, due_day AS "dueDay", every_months AS "everyMonths",
   to_char(starts_on,'YYYY-MM-DD') AS "startsOn", remind, to_char(created_on,'YYYY-MM-DD') AS "createdOn",
   to_char(deleted_on,'YYYY-MM-DD') AS "deletedOn", version`;
-const planColumns = `expense_id AS "expenseId", to_char(month,'YYYY-MM') AS month, amount::float8 AS amount`;
+const planColumns = `expense_id AS "expenseId", to_char(month,'YYYY-MM') AS month, split`;
 
 /** Changing an expense must not rewrite finished months, so their plans are stored before the change. */
 async function freezeExpense(client: PoolClient, id: string, today: Temporal.PlainDate) {
   const { rows: [item] } = await client.query<Expense>(`SELECT ${expenseColumns} FROM planner_expense WHERE id=$1 FOR UPDATE`, [id]);
   if (!item) return;
   for (let value = monthOf(item.createdOn); value < monthOf(today.toString()); value = addMonths(value, 1)) {
-    await client.query('INSERT INTO planner_expense_month(expense_id,month,amount) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
-      [id, value + '-01', plannedFor(item, value, []) ?? 0]);
+    await client.query('INSERT INTO planner_expense_month(expense_id,month,split) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
+      [id, value + '-01', JSON.stringify(plannedFor(item, value, []) ?? [])]);
   }
   return item;
 }
@@ -57,7 +57,7 @@ async function readSavings(from: string, count: number): Promise<Saving[]> {
 
 async function readBasics(from: string) {
   const [expenses, plans, payments] = await Promise.all([
-    pool.query<Expense>(`SELECT ${expenseColumns} FROM planner_expense ORDER BY created_on, title, id`),
+    pool.query<Expense>(`SELECT ${expenseColumns} FROM planner_expense ORDER BY created_at, id`),
     pool.query<MonthPlan>(`SELECT ${planColumns} FROM planner_expense_month WHERE month >= $1`, [from + '-01']),
     pool.query<Payment>(`SELECT id, expense_id AS "expenseId", title, to_char(spent_on,'YYYY-MM-DD') AS date, amount::float8 AS amount
       FROM planner_payment WHERE spent_on >= $1 ORDER BY spent_on DESC, id`, [from + '-01']),
@@ -96,11 +96,13 @@ export async function registerFinance(app: FastifyInstance, currentDay: () => Te
   app.post('/finance/expenses', async (request, reply) => {
     const input = createExpense.safeParse(request.body);
     if (!input.success) return invalid(reply, input.error);
-    const { id, expense: item } = input.data;
+    const { id, from, expense: item } = input.data;
+    const today = currentDay().toString();
     await pool.query(`
-      INSERT INTO planner_expense(id,title,emoji,kind,amount,times,due_day,every_months,starts_on,remind,created_on)
+      INSERT INTO planner_expense(id,title,emoji,kind,split,uncertain,due_day,every_months,starts_on,remind,created_on)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (id) DO NOTHING
-    `, [id, item.title, item.emoji, item.kind, item.amount, item.times, item.dueDay, item.everyMonths, item.startsOn, item.remind, currentDay().toString()]);
+    `, [id, item.title, item.emoji, item.kind, JSON.stringify(item.split), item.uncertain, item.dueDay, item.everyMonths, item.startsOn, item.remind,
+      from && from > monthOf(today) ? from + '-01' : today]);
     return reply.code(201).send({ id });
   });
 
@@ -113,9 +115,9 @@ export async function registerFinance(app: FastifyInstance, currentDay: () => Te
       const stored = await freezeExpense(client, id.data.id, currentDay());
       if (!stored || stored.deletedOn || stored.version !== version) return false;
       await client.query(`
-        UPDATE planner_expense SET title=$2, emoji=$3, kind=$4, amount=$5, times=$6, due_day=$7, every_months=$8, starts_on=$9,
+        UPDATE planner_expense SET title=$2, emoji=$3, kind=$4, split=$5, uncertain=$6, due_day=$7, every_months=$8, starts_on=$9,
           remind=$10, version=version+1 WHERE id=$1
-      `, [id.data.id, item.title, item.emoji, item.kind, item.amount, item.times, item.dueDay, item.everyMonths, item.startsOn, item.remind]);
+      `, [id.data.id, item.title, item.emoji, item.kind, JSON.stringify(item.split), item.uncertain, item.dueDay, item.everyMonths, item.startsOn, item.remind]);
       return true;
     });
     return saved ? { id: id.data.id } : conflict(reply);
@@ -144,9 +146,9 @@ export async function registerFinance(app: FastifyInstance, currentDay: () => Te
     if (value < monthOf(currentDay().toString())) return reply.code(400).send({ message: 'План прошедшего месяца уже не меняется.' });
     const { rows: [item] } = await pool.query<Expense>(`SELECT ${expenseColumns} FROM planner_expense WHERE id=$1 AND deleted_on IS NULL`, [id]);
     if (!item || !scheduledIn(item, value)) return conflict(reply);
-    if (input.data.amount === null) await pool.query('DELETE FROM planner_expense_month WHERE expense_id=$1 AND month=$2', [id, value + '-01']);
-    else await pool.query(`INSERT INTO planner_expense_month(expense_id,month,amount) VALUES ($1,$2,$3)
-      ON CONFLICT (expense_id,month) DO UPDATE SET amount=EXCLUDED.amount`, [id, value + '-01', input.data.amount]);
+    if (input.data.split === null) await pool.query('DELETE FROM planner_expense_month WHERE expense_id=$1 AND month=$2', [id, value + '-01']);
+    else await pool.query(`INSERT INTO planner_expense_month(expense_id,month,split) VALUES ($1,$2,$3)
+      ON CONFLICT (expense_id,month) DO UPDATE SET split=EXCLUDED.split`, [id, value + '-01', JSON.stringify(input.data.split)]);
     return { id };
   });
 

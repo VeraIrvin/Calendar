@@ -2,8 +2,8 @@ import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
-import { monthOf } from '../../packages/domain/finance.js';
-import type { Expense, ExpenseInput, ExpenseKind, ExpenseRow, Finance, MonthSummary } from '../../packages/domain/finance.js';
+import { monthOf, nextShare, splitTotal } from '../../packages/domain/finance.js';
+import type { Expense, ExpenseInput, ExpenseKind, ExpenseRow, Finance, MonthSummary, Split } from '../../packages/domain/finance.js';
 import { api, ApiError, description } from './api.js';
 import { Dialog } from './dialog.js';
 import { EmojiPicker } from './emoji-picker.js';
@@ -26,6 +26,20 @@ function Amount({ name, label, value, required = false, disabled, autoFocus }: {
   return <label>{label}<input name={name} inputMode="decimal" autoComplete="off" pattern={amountPattern} title="Например, 5 000 или 499,90"
     placeholder="0 ₽" required={required} disabled={disabled} autoFocus={autoFocus} defaultValue={value ? format.format(value) : ''} /></label>;
 }
+
+/** The dot repeats the payday everywhere, so it is clear which salary covers an expense. */
+export function PaydayDot({ day, paydays }: { day: number; paydays: number[] }) {
+  return <i className="finance-dot" data-payday={Math.max(0, paydays.indexOf(day)) % 4} role="img" aria-label={`С зарплаты ${day}-го`} title={`С зарплаты ${day}-го`} />;
+}
+
+function SplitFields({ split, paydays, disabled }: { split: Split; paydays: number[]; disabled: boolean }) {
+  const days = paydays.length ? paydays : [1];
+  return <div className="form-grid">{days.map((day, index) => <Amount key={day} name={'split-' + day} disabled={disabled}
+    label={paydays.length ? <span className="finance-split-label"><PaydayDot day={day} paydays={paydays} />С зарплаты {day}-го</span> : 'Сумма'}
+    value={splitTotal(split.filter(share => share.day === day || index === 0 && !days.includes(share.day)))} />)}</div>;
+}
+const readSplit = (fields: FormData, paydays: number[]): Split => (paydays.length ? paydays : [1])
+  .map(day => ({ day, amount: readAmount(fields.get('split-' + day)) ?? 0 })).filter(share => share.amount > 0);
 
 /** Runs a write, then reloads the page data. Errors stay in the open form. */
 function useSave(done: () => void, unauthorized: () => void) {
@@ -53,40 +67,38 @@ function Heading({ title, note, close, busy }: { title: ReactNode; note?: string
   </div>;
 }
 
-const kinds: { id: ExpenseKind; label: string; amount: string }[] = [
-  { id: 'monthly', label: 'Каждый месяц', amount: 'Сумма за один раз' },
-  { id: 'limit', label: 'Лимит', amount: 'Не больше, чем в месяц' },
-  { id: 'periodic', label: 'Реже', amount: 'Сумма платежа' },
-  { id: 'once', label: 'Один раз', amount: 'Сумма' },
+const kinds: { id: ExpenseKind; label: string; hint: string }[] = [
+  { id: 'monthly', label: 'Каждый месяц', hint: 'Одна и та же сумма каждый месяц.' },
+  { id: 'limit', label: 'Лимит', hint: 'Сколько можно потратить за месяц: еда, такси.' },
+  { id: 'periodic', label: 'Реже', hint: 'Платёж раз в несколько месяцев.' },
+  { id: 'once', label: 'Один раз', hint: 'Только в одном месяце.' },
 ];
 
 type FormProps = { close: () => void; done: () => void; unauthorized: () => void };
 
-export function ExpenseEditor({ entry, date, close, done, unauthorized }: FormProps & { entry?: Expense; date: string }) {
+export function ExpenseEditor({ entry, date, month, paydays, close, done, unauthorized }: FormProps & { entry?: Expense; date: string; month: string; paydays: number[] }) {
   const [id] = useState(() => entry?.id ?? crypto.randomUUID());
   const [kind, setKind] = useState<ExpenseKind>(entry?.kind ?? 'monthly');
   const [emoji, setEmoji] = useState(entry?.emoji ?? null);
   const [picking, setPicking] = useState(false);
-  const [times, setTimes] = useState(String(entry?.times ?? 1));
   const [day, setDay] = useState(String(entry?.dueDay ?? ''));
   const [removing, setRemoving] = useState(false);
   const { busy, save, message } = useSave(done, unauthorized);
   const dated = kind === 'periodic' || kind === 'once';
-  const single = kind === 'monthly' && Number(times) === 1;
+  const single = kind === 'monthly';
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const expense: ExpenseInput = {
-      title: String(fields.get('title')), emoji, kind, amount: readAmount(fields.get('amount')),
-      times: kind === 'monthly' ? Number(times) : 1,
+      title: String(fields.get('title')), emoji, kind, split: readSplit(fields, paydays), uncertain: fields.has('uncertain'),
       dueDay: single && day ? Number(day) : null,
       everyMonths: kind === 'periodic' ? Number(fields.get('every')) : null,
       startsOn: dated ? String(fields.get('date')) : null,
       remind: dated || single && !!day ? fields.has('remind') : true,
     };
     void save(() => entry ? api('/finance/expenses/' + id, 'PUT', { version: entry.version, expense })
-      : api('/finance/expenses', 'POST', { id, expense }));
+      : api('/finance/expenses', 'POST', { id, from: month, expense }));
   }
 
   return <Dialog close={() => { if (!busy) close(); }}>
@@ -102,10 +114,9 @@ export function ExpenseEditor({ entry, date, close, done, unauthorized }: FormPr
         {kinds.map(item => <button key={item.id} type="button" aria-pressed={kind === item.id} disabled={busy}
           onClick={() => setKind(item.id)}>{item.label}</button>)}
       </div>
+      <p className="finance-note">{kinds.find(item => item.id === kind)!.hint}</p>
+      <SplitFields split={entry?.split ?? []} paydays={paydays} disabled={busy} />
       <div className="form-grid">
-        <Amount name="amount" label={kinds.find(item => item.id === kind)!.amount} value={entry?.amount} disabled={busy} />
-        {kind === 'monthly' && <label>Сколько раз в месяц<input type="number" min={1} max={31} required value={times} disabled={busy}
-          onChange={event => setTimes(event.target.value)} /></label>}
         {dated && <label>{kind === 'once' ? 'Дата' : 'Ближайший платёж'}<input type="date" name="date" required
           defaultValue={entry?.startsOn ?? date} disabled={busy} /></label>}
         {kind === 'periodic' && <label>Раз в сколько месяцев<input type="number" name="every" min={2} max={60} required
@@ -115,6 +126,7 @@ export function ExpenseEditor({ entry, date, close, done, unauthorized }: FormPr
       </div>
       {(dated || single && !!day) && <label className="check-label"><input type="checkbox" name="remind" defaultChecked={entry?.remind ?? true}
         disabled={busy} />Напомнить в Telegram за день и в день платежа</label>}
+      <label className="check-label"><input type="checkbox" name="uncertain" defaultChecked={entry?.uncertain} disabled={busy} />Под вопросом</label>
       {message}
       <div className="form-actions">
         {entry && (removing
@@ -130,7 +142,7 @@ export function ExpenseEditor({ entry, date, close, done, unauthorized }: FormPr
 export function ExpenseDialog({ row, month, data, edit, close, done, unauthorized }: FormProps & {
   row: ExpenseRow; month: string; data: Finance; edit: () => void;
 }) {
-  const { item, plan, spent, payments } = row;
+  const { item, split, plan, payments } = row;
   const { busy, save, message } = useSave(done, unauthorized);
   const current = monthOf(data.today);
   const own = data.plans.some(value => value.expenseId === item.id && value.month === month);
@@ -140,15 +152,16 @@ export function ExpenseDialog({ row, month, data, edit, close, done, unauthorize
     <div className="editor">
       {month >= current && !item.deletedOn && <form key={'plan-' + plan} className="finance-inline" onSubmit={event => {
         event.preventDefault();
-        const amount = readAmount(new FormData(event.currentTarget).get('plan')) ?? 0;
-        void save(() => api(`/finance/expenses/${item.id}/months/${month}`, 'PUT', { amount }));
+        const value = readSplit(new FormData(event.currentTarget), data.paydays);
+        void save(() => api(`/finance/expenses/${item.id}/months/${month}`, 'PUT', { split: value }));
       }}>
-        <Amount name="plan" label="План только на этот месяц" value={plan} disabled={busy} />
-        <button className="secondary" disabled={busy}>Сохранить</button>
+        <h3>План только на этот месяц</h3>
+        <SplitFields split={split} paydays={data.paydays} disabled={busy} />
+        <button className="secondary" disabled={busy}>Сохранить план</button>
         {own && <button type="button" className="text-button" disabled={busy}
-          onClick={() => void save(() => api(`/finance/expenses/${item.id}/months/${month}`, 'PUT', { amount: null }))}>Вернуть обычный</button>}
+          onClick={() => void save(() => api(`/finance/expenses/${item.id}/months/${month}`, 'PUT', { split: null }))}>Вернуть обычный</button>}
       </form>}
-      {month <= current && <SpendForm expense={item} month={month} today={data.today} amount={item.kind === 'limit' ? null : item.times > 1 ? item.amount : Math.max(0, plan - spent) || null}
+      {month <= current && <SpendForm expense={item} month={month} today={data.today} amount={item.kind === 'limit' ? null : nextShare(row) || null}
         busy={busy} save={save} />}
       <PaymentList payments={payments.map(payment => ({ ...payment, label: dayLabel(payment.date) }))} busy={busy}
         remove={id => void save(() => api('/finance/payments/' + id, 'DELETE'))} />

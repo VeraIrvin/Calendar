@@ -336,6 +336,17 @@ const migrations = [`
     received_on date NOT NULL,
     amount numeric(12,2) NOT NULL CHECK (amount > 0)
   );
+`, `
+  ALTER TABLE planner_expense
+    ADD COLUMN split jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(split) = 'array'),
+    ADD COLUMN uncertain boolean NOT NULL DEFAULT false;
+  UPDATE planner_expense SET split = jsonb_build_array(jsonb_build_object('day', 1, 'amount', amount * times)) WHERE amount IS NOT NULL;
+  ALTER TABLE planner_expense DROP COLUMN amount, DROP COLUMN times, ADD CHECK (kind = 'monthly' OR due_day IS NULL);
+  ALTER TABLE planner_expense_month ADD COLUMN split jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(split) = 'array');
+  UPDATE planner_expense_month SET split = jsonb_build_array(jsonb_build_object('day', 1, 'amount', amount)) WHERE amount > 0;
+  ALTER TABLE planner_expense_month DROP COLUMN amount;
+`, `
+  ALTER TABLE planner_expense ADD COLUMN created_at timestamptz NOT NULL DEFAULT clock_timestamp();
 `];
 
 export async function migrate() {

@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { Temporal } from '@js-temporal/polyfill';
 import { today } from '../../packages/domain/calendar.js';
-import { dueDate, duePayments, monthOf, plannedFor } from '../../packages/domain/finance.js';
+import { addMonths, dueDate, duePayments, monthOf, payDate, plannedFor, salaryPlans, splitTotal } from '../../packages/domain/finance.js';
 import type { Expense } from '../../packages/domain/finance.js';
-import { addPayment, readReminders } from './finance.js';
+import { addPayment, readFinance, readReminders } from './finance.js';
 import type { Answer, Button } from './telegram-calendar.js';
 
 const rubles = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
@@ -15,11 +15,23 @@ function financeRow(): Button[][] {
   return origin?.startsWith('https://') ? [[{ text: 'Открыть финансы', url: origin + '/finance' }]] : [];
 }
 
-/** Lists payments due today and tomorrow that are not recorded yet. Returns null when there are none. */
+/** On a payday, what this salary has to cover. */
+async function salaryLines(date: Temporal.PlainDate) {
+  const data = await readFinance(date);
+  const month = monthOf(date.toString());
+  return [month, addMonths(month, 1)].flatMap(value => salaryPlans(data, value)
+    .filter(plan => plan.shares.length && payDate(value, plan.day) === date.toString()).flatMap(plan => [
+      `💰 Сегодня зарплата${plan.amount ? ' ' + rubles.format(plan.amount) + ' ₽' : ''}. С неё по плану:`,
+      ...plan.shares.map(share => `${share.paid ? '✅ ' : ''}${name(share.item)} · ${rubles.format(share.amount)} ₽`),
+      ...(plan.amount ? ['', `${plan.left < 0 ? 'Не хватит' : 'Останется'} ${rubles.format(Math.abs(plan.left))} ₽`] : []),
+    ]));
+}
+
+/** Payday plan and payments due today and tomorrow that are not recorded yet. Returns null when there is nothing to say. */
 export async function paymentReminders(date: Temporal.PlainDate): Promise<Answer | null> {
   const data = await readReminders(date);
   const days = [['Сегодня', date], ['Завтра', date.add({ days: 1 })]] as const;
-  const lines: string[] = [];
+  const lines = await salaryLines(date);
   const keyboard: Button[][] = [];
   for (const [label, value] of days) {
     const due = duePayments(data, value.toString());
@@ -40,7 +52,7 @@ export async function confirmPayment(data: string, shown: string[]): Promise<But
   const month = monthOf(due);
   const { expenses, plans, payments } = await readReminders(Temporal.PlainDate.from(due));
   const item = expenses.find(expense => expense.id === id);
-  const amount = item && plannedFor(item, month, plans);
+  const amount = item && splitTotal(plannedFor(item, month, plans) ?? []);
   if (!item || !amount || dueDate(item, month) !== due) return null;
   if (!payments.some(payment => payment.expenseId === id && monthOf(payment.date) === month)) {
     // The same button always writes the same record, so a repeated tap cannot pay twice.

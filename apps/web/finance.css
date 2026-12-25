@@ -50,10 +50,23 @@
 .finance-shares .money-bar { grid-column: 1 / -1; }
 .finance-shares + p { margin-top: 12px; }
 
-.finance-period + .finance-period { margin-top: 16px; }
-.finance-period header { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding-bottom: 5px; }
-.finance-period li { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-top: 1px solid #e7ecec; font-size: 14px; font-variant-numeric: tabular-nums; }
-.finance-period li > :last-child { white-space: nowrap; }
+.finance-dot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%; background: #ff0a9c; }
+.finance-dot[data-payday="1"] { background: #08a4d8; }
+.finance-dot[data-payday="2"] { background: #e39b2c; }
+.finance-dot[data-payday="3"] { background: #7a5bd0; }
+.finance-name .finance-dot { margin-left: 5px; }
+.finance-split-label { display: flex; align-items: center; gap: 6px; }
+.finance-salaries { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; margin-bottom: 16px; }
+.finance-salaries .money-card { display: flex; flex-direction: column; }
+.finance-salaries header, .finance-salaries li, .finance-salaries footer { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-variant-numeric: tabular-nums; }
+.finance-salaries header { padding-bottom: 9px; }
+.finance-salaries header > b { font-size: 19px; white-space: nowrap; }
+.finance-salaries h2 small { margin-left: 8px; font-family: system-ui, sans-serif; letter-spacing: 0; }
+.finance-salaries h2 .finance-dot { width: 13px; height: 13px; margin-right: 8px; }
+.finance-salaries li { padding: 5px 0; border-top: 1px solid #e7ecec; font-size: 14px; }
+.finance-salaries li > :last-child { white-space: nowrap; }
+.finance-salaries li[data-paid] { color: var(--money-muted); text-decoration: line-through; }
+.finance-salaries footer { margin-top: auto; padding-top: 9px; border-top: 2px solid #cbd8d4; font-weight: 680; }
 
 .finance-calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
 .finance-weekday { padding-bottom: 3px; text-align: center; font-size: 11px; color: var(--money-muted); }
@@ -79,9 +92,7 @@
 .finance dialog small { font-weight: 450; }
 .finance .editor h3 { color: inherit; font-size: 15px; }
 .finance .editor .check-label { display: flex; }
-.finance-inline { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; }
-.finance-inline label { flex: 1 1 170px; }
-.finance-inline button { min-height: 42px; }
+.finance-inline { display: grid; gap: 10px; }
 .finance-spend { display: grid; gap: 10px; }
 .finance-inline + .finance-spend, .finance-extra { padding-top: 14px; border-top: 1px solid var(--line); }
 .finance-records li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }

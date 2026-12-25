@@ -3,12 +3,12 @@ import type { CSSProperties } from 'react';
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Mountain, Pencil, Plus } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
 import { monthGrid } from '../../packages/domain/calendar.js';
-import { addMonths, averageMonth, monthOf, monthSummary, nextDue, payDate, salaryPeriods } from '../../packages/domain/finance.js';
+import { addMonths, averageMonth, monthOf, monthSummary, nextDue, nextShare, payDate, salaryPlans, splitTotal } from '../../packages/domain/finance.js';
 import type { Expense, ExpenseRow, Finance, MonthSummary } from '../../packages/domain/finance.js';
 import { api, ApiError, description } from './api.js';
 import { Brand, LogoutButton } from './calendar-header.js';
 import { weekdays } from './editor.js';
-import { dayLabel, ExpenseDialog, ExpenseEditor, IncomeDialog, monthName, rubles, SpendDialog } from './finance-forms.js';
+import { dayLabel, ExpenseDialog, ExpenseEditor, IncomeDialog, monthName, PaydayDot, rubles, SpendDialog } from './finance-forms.js';
 import { SettingsButton } from './settings.js';
 import './money.css';
 import './finance.css';
@@ -35,7 +35,12 @@ export function FinancePage({ signedOut }: { signedOut: () => void }) {
     const read = () => void api<Finance>('/finance', 'GET', undefined, controller.signal).then(result => {
       if (controller.signal.aborted) return;
       setData(result);
-      setMonth(value => value ?? monthOf(result.today));
+      setMonth(value => {
+        const now = monthOf(result.today);
+        const empty = (month: string) => !monthSummary(result, month).rows.length;
+        // Before the first planned month begins, the page opens on that plan.
+        return value ?? (empty(now) && !empty(addMonths(now, 1)) ? addMonths(now, 1) : now);
+      });
       setError('');
     }).catch(failure => {
       if (controller.signal.aborted) return;
@@ -80,11 +85,12 @@ export function FinancePage({ signedOut }: { signedOut: () => void }) {
           </div>
         </header>
         <Overview summary={summary} month={month} editIncome={() => setOpen({ kind: 'income' })} />
+        {!summary.past && <Salaries data={data} month={month} />}
         <div className="finance-columns">
           <Expenses data={data} summary={summary} month={month} open={setOpen} pay={async item => {
             try {
               await api('/finance/payments', 'POST', {
-                id: crypto.randomUUID(), expenseId: item.item.id, title: null, date: data.today, amount: item.plan,
+                id: crypto.randomUUID(), expenseId: item.item.id, title: null, date: data.today, amount: nextShare(item),
               });
               reload();
             } catch (failure) {
@@ -94,15 +100,14 @@ export function FinancePage({ signedOut }: { signedOut: () => void }) {
           }} />
           <div className="finance-side">
             {summary.spent > 0 && <Spending summary={summary} month={month} />}
-            {!summary.past && <Periods data={data} month={month} />}
             <PaymentCalendar data={data} month={month} summary={summary} />
           </div>
         </div>
         <Year data={data} current={current} month={month} choose={setMonth} />
         {open?.kind === 'income' && <IncomeDialog {...form} month={month} data={data} summary={summary} />}
         {open?.kind === 'spend' && <SpendDialog {...form} month={month} data={data} summary={summary} />}
-        {open?.kind === 'new' && <ExpenseEditor {...form} date={month > current ? month + '-01' : data.today} />}
-        {open?.kind === 'edit' && <ExpenseEditor {...form} entry={open.item} date={data.today} />}
+        {open?.kind === 'new' && <ExpenseEditor {...form} month={month} paydays={data.paydays} date={month > current ? month + '-01' : data.today} />}
+        {open?.kind === 'edit' && <ExpenseEditor {...form} entry={open.item} month={month} paydays={data.paydays} date={data.today} />}
         {row && <ExpenseDialog {...form} row={row} month={month} data={data} edit={() => setOpen({ kind: 'edit', item: row.item })} />}
       </>}
     </main>
@@ -110,13 +115,14 @@ export function FinancePage({ signedOut }: { signedOut: () => void }) {
 }
 
 function Overview({ summary, month, editIncome }: { summary: MonthSummary; month: string; editIncome: () => void }) {
-  const { past, income, expected, plan, spent, savings, saving, left } = summary;
+  const { past, income, expected, plan, spent, savings, saving, left, uncertain } = summary;
   const short = left < 0;
+  const room = income - expected;
   return <section className="money-card finance-overview" aria-label="Итоги месяца">
     <div className="finance-left" data-short={short || undefined}>
-      <span>{short ? 'Не хватает' : past ? 'Осталось' : 'Останется свободных'}</span>
+      <span>{short ? !past && room >= 0 ? 'Не хватает на сбережения' : 'Не хватает' : past ? 'Осталось' : 'Останется свободных'}</span>
       <strong>{rubles(Math.abs(left))}</strong>
-      <small>{past ? 'после трат и накоплений' : `к концу месяца, если всё пойдёт по плану`}</small>
+      <small>{past ? 'после трат и сбережений' : short && room >= 0 ? `после расходов остаётся ${rubles(room)} из ${rubles(savings)}` : 'к концу месяца, если всё пойдёт по плану'}</small>
     </div>
     <dl>
       <div>
@@ -125,7 +131,7 @@ function Overview({ summary, month, editIncome }: { summary: MonthSummary; month
       </div>
       <div>
         <dt>Расходы</dt><dd>{rubles(expected)}</dd>
-        <small>{past ? `по плану было ${rubles(plan)}` : spent ? `уже потрачено ${rubles(spent)}` : `план на ${monthName(month).split(' ')[0].toLowerCase()}`}</small>
+        <small>{past ? `по плану было ${rubles(plan)}` : spent ? `уже потрачено ${rubles(spent)}` : `план на ${monthName(month).split(' ')[0].toLowerCase()}`}{!past && uncertain > 0 && `, под вопросом ${rubles(uncertain)}`}</small>
       </div>
       <div>
         <dt>Сбережения</dt><dd>{rubles(savings)}</dd>
@@ -135,16 +141,16 @@ function Overview({ summary, month, editIncome }: { summary: MonthSummary; month
   </section>;
 }
 
-function rowNote({ item, due, plan, spent }: ExpenseRow, past: boolean) {
+function rowNote({ item, split, due, plan, spent }: ExpenseRow, past: boolean) {
   const parts = [];
   if (due) parts.push(dayLabel(due));
   if (item.kind === 'periodic') parts.push(`раз в ${item.everyMonths} ${monthsWord(item.everyMonths!)}`);
   if (item.kind === 'once') parts.push('один раз');
-  if (item.times > 1) parts.push(item.amount ? `${item.times} × ${rubles(item.amount)}` : `${item.times} раз в месяц`);
-  if (item.kind === 'limit') parts.push('лимит');
+  if (split.length > 1) parts.push(split.map(share => rubles(share.amount)).join(' + '));
+  if (item.uncertain) parts.push('под вопросом');
   if (plan && spent > plan) parts.push(`больше плана на ${rubles(spent - plan)}`);
-  else if (!past && plan && spent && (item.kind === 'limit' || item.times > 1)) parts.push(`осталось ${rubles(plan - spent)}`);
-  return parts.join(' · ') || 'каждый месяц';
+  else if (!past && plan && spent && spent < plan) parts.push(`осталось ${rubles(plan - spent)}`);
+  return parts.join(' · ');
 }
 
 function Expenses({ data, summary, month, open, pay }: {
@@ -174,21 +180,22 @@ function Expenses({ data, summary, month, open, pay }: {
     {groups.map(group => <section key={group.title}>
       <h3>{group.title}</h3>
       <ul>{group.rows.map(row => {
-        const { item, plan, spent, due } = row;
+        const { item, split, plan, spent } = row;
         const share = plan ? Math.min(100, spent * 100 / plan) : 0;
-        const missing = !past && item.amount === null && !plan;
+        const missing = !past && !item.split.length && !plan;
         return <li key={item.id}>
           <button type="button" className="finance-row" onClick={() => open(missing ? { kind: 'edit', item } : { kind: 'row', id: item.id })}>
             <span className="finance-emoji" aria-hidden="true">{item.emoji ?? '•'}</span>
-            <span className="finance-name"><b>{item.title}</b><small>{rowNote(row, past)}</small></span>
+            <span className="finance-name"><b>{item.title}{split.map(share => <PaydayDot key={share.day} day={share.day} paydays={data.paydays} />)}</b>
+              {rowNote(row, past) && <small>{rowNote(row, past)}</small>}</span>
             <span className="finance-amount">{missing ? <em>Указать сумму</em> : past || spent
               ? <><b>{rubles(spent)}</b><small>из {rubles(plan)}</small></> : <b>{rubles(plan)}</b>}</span>
             {spent > 0 && plan > 0 && <span className="money-bar" data-over={spent > plan || undefined}
               style={{ '--jar-fill': share + '%' } as CSSProperties}><span /></span>}
           </button>
-          {isCurrent && due && plan > 0 && item.times === 1 && (spent > 0
+          {isCurrent && item.kind !== 'limit' && plan > 0 && (spent >= plan
             ? <span className="finance-paid" role="img" aria-label="Оплачено" title="Оплачено"><Check size={17} /></span>
-            : <button type="button" className="finance-pay" disabled={!!paying} aria-label={`Отметить оплату: ${item.title}`} title="Отметить оплату"
+            : <button type="button" className="finance-pay" disabled={!!paying} aria-label={`Отметить оплату: ${item.title}, ${rubles(nextShare(row))}`} title={`Оплачено ${rubles(nextShare(row))}`}
               onClick={() => { setPaying(item.id); void pay(row).finally(() => setPaying(undefined)); }}><Check size={17} /></button>)}
         </li>;
       })}</ul>
@@ -207,7 +214,7 @@ function Expenses({ data, summary, month, open, pay }: {
       <ul>{later.map(({ item, date }) => <li key={item.id}><button type="button" className="finance-row" onClick={() => open({ kind: 'edit', item })}>
         <span className="finance-emoji" aria-hidden="true">{item.emoji ?? '•'}</span>
         <span className="finance-name"><b>{item.title}</b><small>{dayLabel(date)}{date.slice(0, 4) !== month.slice(0, 4) && ' ' + date.slice(0, 4)}</small></span>
-        <span className="finance-amount">{item.amount ? <b>{rubles(item.amount)}</b> : <em>Указать сумму</em>}</span>
+        <span className="finance-amount">{item.split.length ? <b>{rubles(splitTotal(item.split))}</b> : <em>Указать сумму</em>}</span>
       </button></li>)}</ul>
     </section>}
   </section>;
@@ -229,20 +236,22 @@ function Spending({ summary, month }: { summary: MonthSummary; month: string }) 
   </section>;
 }
 
-function Periods({ data, month }: { data: Finance; month: string }) {
-  const periods = salaryPeriods(data, month).filter(period => period.amount > 0);
-  if (!periods.length) return null;
-  return <section className="money-card" aria-labelledby="finance-periods">
-    <header className="finance-heading"><h2 id="finance-periods">От зарплаты до зарплаты</h2></header>
-    {periods.map(period => <section className="finance-period" key={period.day}>
-      <header><h3>{dayLabel(period.date)} – {dayLabel(period.until)}</h3><b>{rubles(period.amount)}</b></header>
-      <ul>
-        {period.payments.map(({ item, date, amount }) => <li key={item.id + date}><span>{item.emoji} {item.title} <small>{dayLabel(date)}</small></span><span>{rubles(amount)}</span></li>)}
-        {period.spread > 0 && <li><span>Остальное, по дням</span><span>{rubles(Math.round(period.spread))}</span></li>}
-        <li data-short={period.left < 0 || undefined}><b>{period.left < 0 ? 'Не хватит' : 'Останется до накоплений'}</b><b>{rubles(Math.round(Math.abs(period.left)))}</b></li>
-      </ul>
-    </section>)}
-  </section>;
+function Salaries({ data, month }: { data: Finance; month: string }) {
+  const plans = salaryPlans(data, month);
+  if (!plans.some(plan => plan.amount || plan.shares.length)) return null;
+  const named = plans.length === 2 && plans[0].amount !== plans[1].amount;
+  const largest = Math.max(...plans.map(plan => plan.amount));
+  return <div className="finance-salaries">{plans.map(plan => <section key={plan.day} className="money-card" aria-labelledby={'finance-salary-' + plan.day}>
+    <header>
+      <h2 id={'finance-salary-' + plan.day}><PaydayDot day={plan.day} paydays={data.paydays} />{named ? plan.amount === largest ? 'Большая' : 'Маленькая' : 'Зарплата'}
+        <small>{dayLabel(plan.date)}</small></h2>
+      <b>{rubles(plan.amount)}</b>
+    </header>
+    <ul>{plan.shares.map(({ item, amount, paid }) => <li key={item.id} data-paid={paid || undefined}>
+      <span>{item.emoji} {item.title}{item.uncertain && <small> под вопросом</small>}</span><span>{rubles(amount)}</span>
+    </li>)}</ul>
+    <footer data-short={plan.left < 0 || undefined}><span>{plan.left < 0 ? 'Не хватает' : 'Остаётся'}</span><b>{rubles(Math.abs(plan.left))}</b></footer>
+  </section>)}</div>;
 }
 
 function PaymentCalendar({ data, month, summary }: { data: Finance; month: string; summary: MonthSummary }) {
