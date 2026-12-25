@@ -1,3 +1,4 @@
+import { bodyMassIndex } from '../../packages/domain/weight.js';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
@@ -777,8 +778,8 @@ test('emotion days keep mixed moods private, isolated by year and protected from
     headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
   assert.equal(login.statusCode, 200);
   const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
-  const write = (emotions: string[], version: number, selected = date) => app.inject({
-    method: 'PUT', url: route + '/' + selected, headers, payload: { emotions, version },
+  const write = (emotions: string[], version: number, selected = date, note?: string) => app.inject({
+    method: 'PUT', url: route + '/' + selected, headers, payload: { emotions, version, note },
   });
   const read = async (year: number) => {
     const response = await app.inject({ url: route + '?year=' + year, headers });
@@ -791,11 +792,15 @@ test('emotion days keep mixed moods private, isolated by year and protected from
   const emotions = ['Радость', 'Восторг', 'Нежность', 'Тревога'];
   const mixed = await write(emotions, 0);
   assert.equal(mixed.statusCode, 200, mixed.body);
-  assert.deepEqual(await read(2024), { date, emotions, version: 1 });
+  assert.deepEqual(await read(2024), { date, emotions, note: '', version: 1 });
   assert.equal(await read(2025), undefined);
   assert.equal((await write(['Гнев'], 0)).statusCode, 409);
-  assert.deepEqual((await write([], 1)).json(), { date, emotions: [], version: 2 });
+  assert.deepEqual((await write([], 1)).json(), { date, emotions: [], note: '', version: 2 });
   assert.equal((await write(['Гнев'], 1)).statusCode, 409);
+  assert.deepEqual((await write([], 2, date, '  Гуляла у моря\n')).json(), { date, emotions: [], note: 'Гуляла у моря', version: 3 });
+  assert.equal((await write([], 3, date, 'я'.repeat(2001))).statusCode, 400);
+  assert.deepEqual((await write(['Радость'], 3)).json(), { date, emotions: ['Радость'], note: 'Гуляла у моря', version: 4 });
+  assert.equal((await write(['Радость'], 4, date, '')).json().note, '');
 });
 
 test('cycle marks recalculate private calendar forecasts through the end of windows that start inside the two-month horizon', async t => {
@@ -850,10 +855,13 @@ test('cycle marks recalculate private calendar forecasts through the end of wind
   assert.equal(guest.body.includes('ovulationForecast'), false);
 });
 
-test('weight uses the lowest reading per day for both the current display and the selected year', async t => {
+test('weight returns the lowest reading of every day up to today with the configured height', async t => {
   assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
   await migrate();
+  const savedHeight = process.env.PLANNER_HEIGHT_CM;
+  process.env.PLANNER_HEIGHT_CM = '165';
   const app = await buildApp({ origin, now: () => Temporal.Instant.from('2091-02-01T22:00:00Z') });
+  if (savedHeight === undefined) delete process.env.PLANNER_HEIGHT_CM; else process.env.PLANNER_HEIGHT_CM = savedHeight;
   const fixtures = [
     { date: '2090-10-10', time: '2090-10-10T10:00:00Z', kilograms: 72.8 },
     { date: '2090-10-10', time: '2090-10-10T12:00:00Z', kilograms: 72.3 },
@@ -866,7 +874,7 @@ test('weight uses the lowest reading per day for both the current display and th
     await app.close();
   });
   const route = api + '/weight';
-  assert.equal((await app.inject({ url: route + '?year=2091' })).statusCode, 401);
+  assert.equal((await app.inject({ url: route })).statusCode, 401);
   const login = await app.inject({ method: 'POST', url: api + '/auth/login',
     headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
   assert.equal(login.statusCode, 200);
@@ -874,12 +882,20 @@ test('weight uses the lowest reading per day for both the current display and th
   for (const item of fixtures) await pool.query(`
     INSERT INTO planner_weight_measurement(id,recorded_on,measured_at,kilograms) VALUES ($1,$2,$3,$4)
   `, [item.id, item.date, item.time, item.kilograms]);
-  const today = { date: '2091-02-02', kilograms: 69.5 };
-  for (const [year, day] of [[2090, { date: '2090-10-10', kilograms: 72.3 }], [2091, today]] as const) {
-    const response = await app.inject({ url: route + '?year=' + year, headers });
-    assert.equal(response.statusCode, 200, response.body);
-    assert.deepEqual(response.json(), { today, days: [day] });
-  }
+  const response = await app.inject({ url: route, headers });
+  assert.equal(response.statusCode, 200, response.body);
+  const { today, height, days } = response.json();
+  assert.deepEqual([today, height], ['2091-02-02', 165]);
+  assert.deepEqual(days.slice(-2), [{ date: '2090-10-10', kilograms: 72.3 }, { date: '2091-02-02', kilograms: 69.5 }]);
+});
+
+test('body mass index status follows the table at its boundaries', () => {
+  // At a height of 100 cm the index equals the weight.
+  const label = (value: number) => bodyMassIndex(value, 100).label;
+  assert.deepEqual([18.4, 18.5, 24.9, 25, 29.9, 30, 34.9, 35, 39.9, 40].map(label), [
+    'Недостаточная масса', 'Нормальная масса', 'Нормальная масса', 'Избыточная масса', 'Избыточная масса',
+    'Ожирение I степени', 'Ожирение I степени', 'Ожирение II степени', 'Ожирение II степени', 'Ожирение III степени']);
+  assert.equal(bodyMassIndex(60, 165).value, 22);
 });
 
 test('Picooc ingestion is authenticated and idempotent and updates weight history in Moscow time', async t => {
@@ -918,8 +934,7 @@ test('Picooc ingestion is authenticated and idempotent and updates weight histor
   assert.deepEqual(items.filter((item: { id: string }) => (item.id === id || item.id === secondId)).map(
     (item: { id: string; source: string }) => [item.id, item.source]),
   [[secondId, 'picooc_mini_lite'], [id, 'picooc_mini_lite']]);
-  const weight = (await app.inject({ url: api + '/weight?year=2027', headers })).json();
-  assert.equal(weight.today.kilograms, 72.35);
+  const weight = (await app.inject({ url: api + '/weight', headers })).json();
   assert.ok(weight.days.some((row: { date: string; kilograms: number }) => row.date === '2027-01-01' && row.kilograms === 72.35));
   assert.equal((await app.inject({ method: 'PUT', url: history + '/' + id, headers,
     payload: { kilograms: 72.50, measuredAt: payload.measuredAt, version: 1 } })).statusCode, 200);

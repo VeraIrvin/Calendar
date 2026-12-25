@@ -13,10 +13,14 @@
 .emotion-table th:first-child, .emotion-table thead td:first-child { position: sticky; left: 0; z-index: 1; width: 53px; padding: 0 4px; background: #fff; text-align: left; }
 .emotion-table td { padding: 0; }
 .emotion-cell {
-  display: flex; width: 100%; aspect-ratio: 1; overflow: hidden; padding: 0;
+  position: relative; display: flex; width: 100%; aspect-ratio: 1; overflow: hidden; padding: 0;
   border: 1px solid transparent; border-radius: 4px; background: #eef0ef;
 }
 .emotion-cell > span { flex: 1; }
+.emotion-cell.noted::after {
+  content: ''; position: absolute; top: 0; right: 0; width: 36%; aspect-ratio: 1;
+  background: #263a31; clip-path: polygon(0 0, 100% 0, 100% 100%);
+}
 .emotion-cell:hover { border-color: #50665d; }
 .emotion-cell[aria-current=date] { outline: 1px solid #263a31; outline-offset: -1px; }
 .emotion-cell:focus-visible { outline-offset: 0; }
@@ -47,6 +51,8 @@
 .emotion-definition { display: flex; justify-content: space-between; gap: 8px; padding: 9px 10px; background: #eef3ef; border-radius: 8px; }
 .emotion-definition p { margin-top: 3px; font-size: 14px; line-height: 1.4; }
 .emotion-definition button { width: 30px; height: 30px; }
+.emotion-note { display: grid; gap: 6px; font-size: 14px; font-weight: 650; }
+.emotion-note textarea { width: 100%; padding: 8px 10px; border: 1px solid #dcdcd9; border-radius: 8px; background: #fff; color: inherit; font-family: inherit; min-height: 84px; resize: vertical; font-size: 16px; font-weight: 400; line-height: 1.4; }
 
 @media (max-width: 680px) {
   .emotions-block { width: calc(100% - 22px); border-radius: 14px; }

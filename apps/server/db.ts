@@ -283,6 +283,9 @@ const migrations = [`
     ADD COLUMN kind text NOT NULL DEFAULT 'morning',
     DROP CONSTRAINT planner_telegram_digest_pkey,
     ADD PRIMARY KEY (day, kind);
+`, `
+  ALTER TABLE planner_emotion_day
+    ADD COLUMN note text NOT NULL DEFAULT '' CHECK (char_length(note) <= 2000);
 `];
 
 export async function migrate() {

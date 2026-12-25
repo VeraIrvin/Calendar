@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { Temporal } from '@js-temporal/polyfill';
-import { moods, moodsOf } from '../../packages/domain/emotions.js';
+import { emotionNoteLimit, moods, moodsOf } from '../../packages/domain/emotions.js';
 import type { EmotionDay } from '../../packages/domain/emotions.js';
 import { api, ApiError, description } from './api.js';
 import { Dialog } from './dialog.js';
@@ -15,6 +15,7 @@ export function EmotionEditor({ entry, close, saved, stale, unauthorized }: {
   entry: EmotionDay; close: () => void; saved: (day: EmotionDay) => void; stale: () => void; unauthorized: () => void;
 }) {
   const [picked, setPicked] = useState(entry.emotions);
+  const [note, setNote] = useState(entry.note);
   const [mood, setMood] = useState<Mood>(moodsOf(entry.emotions)[0] ?? defaultMood);
   const [tooltip, setTooltip] = useState<{ name: string; text: string }>();
   const [error, setError] = useState('');
@@ -25,7 +26,7 @@ export function EmotionEditor({ entry, close, saved, stale, unauthorized }: {
   const tip = useRef<HTMLDivElement>(null);
   const date = Temporal.PlainDate.from(entry.date).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
   const selectedMoods = moodsOf(picked);
-  const changed = picked.length !== entry.emotions.length || picked.some(name => !entry.emotions.includes(name));
+  const changed = note.trim() !== entry.note || picked.length !== entry.emotions.length || picked.some(name => !entry.emotions.includes(name));
 
   function stopPress() {
     window.clearTimeout(press.current?.timer);
@@ -40,7 +41,7 @@ export function EmotionEditor({ entry, close, saved, stale, unauthorized }: {
     setBusy(true);
     setError('');
     try {
-      const result = await api<EmotionDay>('/emotions/' + entry.date, 'PUT', { version: entry.version, emotions: picked });
+      const result = await api<EmotionDay>('/emotions/' + entry.date, 'PUT', { version: entry.version, emotions: picked, note });
       saved(result);
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) unauthorized();
@@ -110,12 +111,14 @@ export function EmotionEditor({ entry, close, saved, stale, unauthorized }: {
         <div ref={tip} id="emotion-definition" role="tooltip"><strong>{tooltip.name}</strong><p>{tooltip.text}</p></div>
         <button type="button" className="icon" aria-label="Закрыть подсказку" onClick={() => setTooltip(undefined)}><X size={16} /></button>
       </div>}
+      <label className="emotion-note">Заметка<textarea rows={3} maxLength={emotionNoteLimit} value={note} disabled={busy}
+        placeholder="Что повлияло на настроение?" onChange={event => setNote(event.target.value)} /></label>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="form-actions">
         <button type="button" className="text-button delete" disabled={busy || !picked.length} onClick={() => {
           setPicked([]);
           setTooltip(undefined);
-        }}>Очистить</button>
+        }}>Снять эмоции</button>
         {conflict ? <button className="primary" type="button" onClick={stale}>Обновить</button> :
           <button className="primary" type="button" disabled={busy || !changed} onClick={() => void submit()}>
             {busy ? 'Сохраняем…' : 'Записать'}

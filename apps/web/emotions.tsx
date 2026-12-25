@@ -28,7 +28,7 @@ export function EmotionsBlock({ initialYear, current, unauthorized, openDate, on
       if (pendingDate.current) {
         const date = pendingDate.current;
         pendingDate.current = undefined;
-        setEditor(loaded[date] ?? { date, emotions: [], version: 0 });
+        setEditor(loaded[date] ?? { date, emotions: [], note: '', version: 0 });
       }
       setError('');
     }).catch(failure => {
@@ -48,7 +48,7 @@ export function EmotionsBlock({ initialYear, current, unauthorized, openDate, on
   }
 
   function open(date: string) {
-    if (days) setEditor(days[date] ?? { date, emotions: [], version: 0 });
+    if (days) setEditor(days[date] ?? { date, emotions: [], note: '', version: 0 });
   }
 
   const counts = Object.fromEntries(moods.map(mood => [mood.id, 0]));
@@ -69,8 +69,9 @@ export function EmotionsBlock({ initialYear, current, unauthorized, openDate, on
       const key = date.toString();
       const groups = marks[key] ?? [];
       const dateLabel = date.toLocaleString('ru-RU', { day: 'numeric', month: 'long' });
-      const label = groups.length ? dateLabel + ' · ' + groups.map(group => group.label).join(', ') : dateLabel;
-      return <button type="button" className="emotion-cell" aria-current={key === currentKey ? 'date' : undefined}
+      const noted = Boolean(days?.[key]?.note);
+      const label = [dateLabel, groups.map(group => group.label).join(', '), noted && 'есть заметка'].filter(Boolean).join(' · ');
+      return <button type="button" className={noted ? 'emotion-cell noted' : 'emotion-cell'} aria-current={key === currentKey ? 'date' : undefined}
         aria-label={label} title={label} disabled={!days} onClick={() => open(key)}>
         {groups.map(group => <span key={group.id} style={{ backgroundColor: group.color }} />)}
       </button>;

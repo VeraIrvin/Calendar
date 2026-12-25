@@ -4,6 +4,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 import { zone } from '../../packages/domain/calendar.js';
 import { goalYear } from '../../packages/domain/goals.js';
+import type { WeightDay } from '../../packages/domain/weight.js';
 import { pool, transaction } from './db.js';
 
 const yearQuery = z.object({ year: z.string().regex(/^\d{4}$/).transform(Number).pipe(goalYear) }).strict();
@@ -19,9 +20,9 @@ const picoocInput = measurement.extend({
   source: z.literal('picooc_mini_lite'),
   kilograms: z.number().min(2).max(250).multipleOf(0.05),
 });
+const heightInput = z.coerce.number().min(50).max(250);
 export const picoocEndpoint = '/integrations/picooc/measurements';
 
-type WeightDay = { date: string; kilograms: number };
 type Clock = () => Temporal.Instant;
 
 function measuredTime(input: string, now: Clock) {
@@ -70,22 +71,16 @@ export async function registerPicoocIngest(app: FastifyInstance, now: Clock, tok
 }
 
 export async function registerWeight(app: FastifyInstance, now: Clock) {
-  app.get('/weight', async (request, reply) => {
-    const query = yearQuery.safeParse(request.query);
-    if (!query.success) return reply.code(400).send({ message: 'Выбери год.' });
-    const first = query.data.year + '-01-01';
-    const last = query.data.year + '-12-31';
+  const height = process.env.PLANNER_HEIGHT_CM ? heightInput.parse(process.env.PLANNER_HEIGHT_CM) : null;
+
+  app.get('/weight', async () => {
     const today = now().toZonedDateTimeISO(zone).toPlainDate().toString();
     const { rows } = await pool.query<WeightDay>(`
       SELECT to_char(recorded_on, 'YYYY-MM-DD') AS date, min(kilograms)::float8 AS kilograms
       FROM planner_weight_measurement
-      WHERE recorded_on BETWEEN $1::date AND least($2::date, $3::date) OR recorded_on = $3::date
-      GROUP BY recorded_on ORDER BY recorded_on
-    `, [first, last, today]);
-    return {
-      today: { date: today, kilograms: rows.find(row => row.date === today)?.kilograms ?? null },
-      days: rows.filter(row => row.date >= first && row.date <= last),
-    };
+      WHERE recorded_on <= $1 GROUP BY recorded_on ORDER BY recorded_on
+    `, [today]);
+    return { today, height, days: rows };
   });
 
   app.get('/weight/measurements', async (request, reply) => {

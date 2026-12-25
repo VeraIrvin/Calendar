@@ -1,22 +1,50 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Scale, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
 import { api, ApiError, description } from './api.js';
 import { zone } from '../../packages/domain/calendar.js';
 import { Dialog } from './dialog.js';
 import { TrackerYearNav } from './year-grid.js';
+import { bodyMassIndex } from '../../packages/domain/weight.js';
+import type { WeightDay } from '../../packages/domain/weight.js';
 import './weight.css';
 
-type WeightDay = { date: string; kilograms: number };
-type WeightResult = { today: { date: string; kilograms: number | null }; days: WeightDay[] };
+type WeightResult = { today: string; height: number | null; days: WeightDay[] };
 type Measurement = {
   id: string; measuredAt: string; kilograms: number; source: 'manual' | 'picooc_mini_lite' | null; version: number;
 };
 const format = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
 const displayTime = new Intl.DateTimeFormat('ru-RU', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' });
+const indexFormat = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const monthLabels = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек'];
+const periods = [
+  { id: 'month', label: 'Месяц', title: 'за месяц', duration: { months: 1 } },
+  { id: 'year', label: 'Год', title: 'за год', duration: { years: 1 } },
+  { id: 'all', label: 'Всё время', title: 'за всё время', duration: null },
+] as const;
+type Period = (typeof periods)[number];
 
-function WeightChart({ year, days }: { year: number; days: WeightDay[] }) {
+function axisLabels(first: Temporal.PlainDate, length: number, room: number) {
+  const last = first.add({ days: length });
+  const labels: { day: number; text: string }[] = [];
+  if (length <= 92) {
+    const step = Math.max(1, Math.ceil(length / Math.min(room, 6)));
+    for (let day = length; day >= 0; day -= step) {
+      const date = first.add({ days: day });
+      labels.push({ day, text: date.day + ' ' + monthLabels[date.month - 1].toLowerCase() });
+    }
+    return labels;
+  }
+  const months = Math.ceil(length / 30.4);
+  const step = [1, 2, 3, 6, 12, 24, 60, 120].find(value => months / value <= room) ?? 240;
+  for (let date = first.with({ day: 1 }); Temporal.PlainDate.compare(date, last) <= 0; date = date.add({ months: 1 })) {
+    if ((date.year * 12 + date.month - 1) % step || Temporal.PlainDate.compare(date, first) < 0) continue;
+    labels.push({ day: first.until(date).days, text: step >= 12 || date.month === 1 ? String(date.year) : monthLabels[date.month - 1] });
+  }
+  return labels;
+}
+
+function WeightChart({ from, today, title, days }: { from: string; today: string; title: string; days: WeightDay[] }) {
   const canvas = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -24,7 +52,8 @@ function WeightChart({ year, days }: { year: number; days: WeightDay[] }) {
     const context = node?.getContext('2d');
     if (!node || !context) return;
 
-    const first = Temporal.PlainDate.from({ year, month: 1, day: 1 });
+    const first = Temporal.PlainDate.from(from);
+    const length = Math.max(1, first.until(today).days);
     const values = days.map(day => day.kilograms);
     const low = Math.min(...values);
     const high = Math.max(...values);
@@ -45,7 +74,7 @@ function WeightChart({ year, days }: { year: number; days: WeightDay[] }) {
       const bottom = height - 31;
       const top = 14;
       const right = width - 18;
-      const x = (day: number) => left + day * (right - left) / (first.daysInYear - 1);
+      const x = (day: number) => left + day * (right - left) / length;
       const y = (value: number) => bottom - (value - min) * (bottom - top) / (max - min);
       context.font = '12px system-ui, sans-serif';
       context.fillStyle = '#546f85';
@@ -61,11 +90,10 @@ function WeightChart({ year, days }: { year: number; days: WeightDay[] }) {
         context.fillText(format.format(value), left - 6, row);
       }
       context.textAlign = 'center';
-      monthLabels.forEach((label, index) => {
-        if (width < 490 && index % 2 !== 0) return;
-        const middle = first.with({ month: index + 1, day: 15 });
-        context.fillText(label, x(first.until(middle).days), height - 12);
-      });
+      for (const label of axisLabels(first, length, Math.floor((right - left) / 48))) {
+        const half = context.measureText(label.text).width / 2;
+        context.fillText(label.text, Math.min(x(label.day), width - half - 4), height - 12);
+      }
 
       context.beginPath();
       points.forEach((point, index) => {
@@ -88,16 +116,17 @@ function WeightChart({ year, days }: { year: number; days: WeightDay[] }) {
     observer.observe(node);
     draw();
     return () => observer.disconnect();
-  }, [year, days]);
+  }, [from, today, days]);
 
   return <canvas className="weight-chart" ref={canvas} role="img"
-    aria-label={`Динамика веса за ${year} год. ${days.length} замеров по дням. От ${format.format(Math.min(...days.map(day => day.kilograms)))} до ${format.format(Math.max(...days.map(day => day.kilograms)))} кг.`} />;
+    aria-label={`Динамика веса ${title}. Дней с замерами: ${days.length}. От ${format.format(Math.min(...days.map(day => day.kilograms)))} до ${format.format(Math.max(...days.map(day => day.kilograms)))} кг.`} />;
 }
 
 export function WeightBlock({ initialYear, current, unauthorized }: {
   initialYear: number; current: Temporal.PlainDate; unauthorized: () => void;
 }) {
   const [year, setYear] = useState(initialYear);
+  const [period, setPeriod] = useState<Period>(periods[0]);
   const [accepted, setAccepted] = useState<{ year: number; data: WeightResult; measurements: Measurement[] }>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -115,7 +144,7 @@ export function WeightBlock({ initialYear, current, unauthorized }: {
       pending = controller;
       try {
         const [data, history] = await Promise.all([
-          api<WeightResult>('/weight?year=' + year, 'GET', undefined, controller.signal),
+          api<WeightResult>('/weight', 'GET', undefined, controller.signal),
           api<{ measurements: Measurement[] }>('/weight/measurements?year=' + year, 'GET', undefined, controller.signal),
         ]);
         if (!controller.signal.aborted) {
@@ -138,8 +167,16 @@ export function WeightBlock({ initialYear, current, unauthorized }: {
     };
   }, [year, currentKey, retry, unauthorized]);
 
-  const today = accepted?.data.today.date === currentKey ? accepted.data.today.kilograms : null;
-  const days = accepted?.year === year ? accepted.data.days : undefined;
+  const days = accepted?.data.days;
+  const latest = days?.at(-1);
+  const latestDate = latest && Temporal.PlainDate.from(latest.date);
+  const latestLabel = latestDate?.toLocaleString('ru-RU', {
+    day: 'numeric', month: 'long', ...(latestDate.year !== current.year && { year: 'numeric' }),
+  });
+  const measuredToday = latest?.date === currentKey;
+  const index = latest && accepted?.data.height ? bodyMassIndex(latest.kilograms, accepted.data.height) : undefined;
+  const from = period.duration ? current.subtract(period.duration).toString() : days?.[0]?.date ?? currentKey;
+  const shown = useMemo(() => days?.filter(day => day.date >= from), [days, from]);
   const measurements = accepted?.year === year ? accepted.measurements : undefined;
   const moveYear = (direction: number) => { setError(''); setYear(value => value + direction); };
   const closeHistory = () => {
@@ -159,24 +196,29 @@ export function WeightBlock({ initialYear, current, unauthorized }: {
           </button>
           <div>
             <h2 id="weight-heading">Вес</h2>
-            <p>{current.toLocaleString('ru-RU', { day: 'numeric', month: 'long' })}</p>
+            <p>{latest && !measuredToday ? 'Последний замер ' + latestLabel : current.toLocaleString('ru-RU', { day: 'numeric', month: 'long' })}</p>
           </div>
         </header>
         <div className="weight-display">
           <div className="weight-scale">
-            <div className="weight-screen" role="img" aria-label={today === null ? 'Сегодня замеров нет' : `Сегодня ${format.format(today)} кг`}>
-              <strong>{today === null ? '—' : format.format(today)}</strong><small>кг</small>
+            <div className="weight-screen" role="img" aria-label={latest ? `${measuredToday ? 'Сегодня' : 'Последний замер ' + latestLabel}: ${format.format(latest.kilograms)} кг` : 'Замеров пока нет'}>
+              <strong>{latest ? format.format(latest.kilograms) : '—'}</strong><small>кг</small>
             </div>
           </div>
         </div>
+        {index && <p className="weight-index"><span>ИМТ <strong>{indexFormat.format(index.value)}</strong></span>
+          <span className="weight-index-status"><i style={{ backgroundColor: index.color }} />{index.label}</span></p>}
       </section>
       <section className="money-card weight-card" aria-label="Динамика веса">
         <header className="weight-chart-heading">
           <h2>Динамика веса</h2>
-          <TrackerYearNav year={year} label="Вес" move={moveYear} />
+          <div className="segments weight-periods" role="group" aria-label="Период графика">
+            {periods.map(item => <button key={item.id} type="button" aria-pressed={item.id === period.id}
+              onClick={() => setPeriod(item)}>{item.label}</button>)}
+          </div>
         </header>
-        {days?.length ? <WeightChart year={year} days={days} /> :
-          <p className="weight-empty">{days ? 'За этот год пока нет замеров.' : error ? 'График недоступен.' : 'Загружаем замеры…'}</p>}
+        {shown?.length ? <WeightChart from={from} today={currentKey} title={period.title} days={shown} /> :
+          <p className="weight-empty">{shown ? latest ? `Замеров ${period.title} нет.` : 'Замеров пока нет.' : error ? 'График недоступен.' : 'Загружаем замеры…'}</p>}
       </section>
     </div>
     {historyOpen && editing === undefined && <Dialog close={closeHistory}>

@@ -135,4 +135,6 @@ export function moodsOf(emotions: string[]) {
   return moods.filter(mood => emotions.some(emotion => Object.hasOwn(mood.emotions, emotion)));
 }
 
-export type EmotionDay = { date: string; emotions: string[]; version: number };
+export type EmotionDay = { date: string; emotions: string[]; note: string; version: number };
+
+export const emotionNoteLimit = 2000;
