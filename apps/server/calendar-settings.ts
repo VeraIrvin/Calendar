@@ -66,6 +66,10 @@ export async function withCalendarMarkers(entries: Entry[], first: string, last:
   return result;
 }
 
+export async function readPaydays() {
+  return (await readSettings()).paydays ?? defaults;
+}
+
 export async function registerCalendarSettings(app: FastifyInstance) {
   app.get('/calendar-settings', async () => {
     const { paydays, birthdays } = await readSettings();

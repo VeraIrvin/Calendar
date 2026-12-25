@@ -6,7 +6,7 @@ import { api, description } from './api.js';
 
 export const cap = (text: string) => text[0].toUpperCase() + text.slice(1);
 export const monthLabel = (date: Temporal.PlainDate) => cap(date.toLocaleString('ru-RU', { month: 'long', year: 'numeric' }).replace(/\s*г\.$/, ''));
-export function Brand({ label = 'Calendar' }: { label?: 'Calendar' | 'Tracker' | 'Schedule' }) {
+export function Brand({ label = 'Calendar' }: { label?: 'Calendar' | 'Tracker' | 'Finance' | 'Schedule' }) {
   return <div className="brand"><span className="brand-icon" aria-hidden="true"><span className="air-symbol" /></span><span>{label}</span></div>;
 }
 

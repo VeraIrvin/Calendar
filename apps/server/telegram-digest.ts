@@ -4,6 +4,7 @@ import { pool, transaction } from './db.js';
 import { agendaLines } from './telegram-calendar.js';
 import type { Answer } from './telegram-calendar.js';
 import { cycleMessage, readCycleStatus } from './telegram-cycle.js';
+import { paymentReminders } from './telegram-payments.js';
 import { trackerQuestions } from './telegram-tracker.js';
 
 type Send = (answer: Answer) => Promise<unknown>;
@@ -14,6 +15,7 @@ export const digests: Digest[] = [
     const heading = date.toLocaleString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
     return { text: `Доброе утро! Сегодня ${heading}.\n\n${await agendaLines(date.toString()) || 'Дел в календаре нет.'}` };
   } },
+  { kind: 'payments', from: 9, until: 21, build: paymentReminders },
   { kind: 'cycle', from: 13, until: 18, build: async date => {
     const status = await readCycleStatus(date);
     return status && { text: cycleMessage(status) };

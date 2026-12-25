@@ -6,6 +6,7 @@ import { parseTelegramIntent, transcribeTelegramVoice } from './telegram-intent.
 import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
 import { executeCycleCommand, parseCycleText } from './telegram-cycle.js';
 import { sendDueDigests } from './telegram-digest.js';
+import { confirmPayment, paymentButton } from './telegram-payments.js';
 import { emotionsUrl, toggleHabit, trackerButton } from './telegram-tracker.js';
 import type { Answer } from './telegram-calendar.js';
 
@@ -41,7 +42,7 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
     data: z.string().regex(/^(?:save:\d{1,15}:\d{1,8}|(?:skip|undo):\d{1,15})$/),
   });
   const trackerCallbackSchema = z.object({
-    id: z.string(), from: user, data: z.string().regex(trackerButton),
+    id: z.string(), from: user, data: z.string().refine(data => trackerButton.test(data) || paymentButton.test(data)),
     message: z.object({
       chat: privateChat, message_id: z.number().int(),
       reply_markup: z.object({ inline_keyboard: z.array(z.array(z.object({
@@ -180,7 +181,8 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
           const { id, data, message: source } = mark.data;
           const buttons = source.reply_markup.inline_keyboard.flat();
           const shown = buttons.flatMap(button => button.callback_data ?? []);
-          const rows = await toggleHabit(data, shown, buttons.some(button => button.web_app)).catch(() => undefined);
+          const rows = await (paymentButton.test(data) ? confirmPayment(data, shown)
+            : toggleHabit(data, shown, buttons.some(button => button.web_app))).catch(() => undefined);
           const text = rows ? 'Готово' : rows === null ? 'Эта кнопка уже не действует.' : 'Не получилось сохранить. Попробуй ещё раз.';
           await telegram('answerCallbackQuery', { callback_query_id: id, text }).catch(() => undefined);
           if (rows) await telegram('editMessageReplyMarkup', {

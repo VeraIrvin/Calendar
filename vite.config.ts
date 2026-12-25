@@ -9,7 +9,7 @@ export default defineConfig({
     name: 'planner-dev-routes',
     configureServer(server) {
       server.middlewares.use((request, _response, next) => {
-        if (/^\/(?:schedule|tracker)\/?(?:\?|$)/.test(request.url ?? '')) request.url = '/calendar/';
+        if (/^\/(?:schedule|tracker|finance)\/?(?:\?|$)/.test(request.url ?? '')) request.url = '/calendar/';
         if (/^\/calendar\/emotions(?:\?|$)/.test(request.url ?? '')) request.url = '/calendar/emotions.html';
         next();
       });

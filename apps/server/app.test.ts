@@ -17,6 +17,9 @@ import { asInstant, monthGrid } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
 import { moneyProgress } from '../../packages/domain/goals.js';
 import type { Goal } from '../../packages/domain/goals.js';
+import { averageMonth, dueDate, monthSummary, payDate, plannedFor, salaryPeriods } from '../../packages/domain/finance.js';
+import type { Expense, Finance } from '../../packages/domain/finance.js';
+import { confirmPayment, paymentReminders } from './telegram-payments.js';
 
 const origin = 'http://127.0.0.1:5173';
 const api = '/calendar/api/v1';
@@ -1249,4 +1252,102 @@ test('Telegram marks and clears period days and undo touches only what changed',
   const later = Temporal.PlainDate.from('1950-05-10');
   assert.match((await executeCycleCommand(baseId + 4, parseCycleText('месячные закончились', later)!, later)).text, /6–9 мая/);
   assert.equal(await stored(), '05 06 07 08 09');
+});
+
+const expense = (fields: Partial<Expense>): Expense => ({
+  id: randomUUID(), title: 'Трата', emoji: null, kind: 'monthly', amount: 1000, times: 1, dueDay: null, everyMonths: null,
+  startsOn: null, remind: true, createdOn: '2026-12-01', deletedOn: null, version: 1, ...fields,
+});
+
+test('finance plans combine regular, rare and single payments with two salaries', () => {
+  const rent = expense({ dueDay: 31, amount: 30000 });
+  const visits = expense({ times: 4, amount: 500 });
+  const food = expense({ kind: 'limit', amount: 31000 });
+  const rare = expense({ kind: 'periodic', everyMonths: 3, startsOn: '2027-01-31', amount: 9000 });
+  const once = expense({ kind: 'once', startsOn: '2027-01-10', amount: 700 });
+  assert.equal(dueDate(rent, '2027-02'), '2027-02-28');
+  assert.deepEqual(['2026-12', '2027-01', '2027-02', '2027-04'].map(month => dueDate(rare, month)), [null, '2027-01-31', null, '2027-04-30']);
+  assert.equal(plannedFor(visits, '2027-01', []), 2000);
+  assert.equal(plannedFor(visits, '2026-11', []), null);
+  assert.equal(payDate('2027-02', 20), '2027-02-19');
+  assert.equal(averageMonth([rent, visits, food, rare, once]), 66000);
+
+  const data: Finance = {
+    today: '2027-01-15', paydays: [5, 20], salary: [{ day: 5, amount: 100000 }, { day: 20, amount: 40000 }], monthSalary: [],
+    incomes: [{ id: randomUUID(), title: 'Возврат', date: '2027-01-12', amount: 5000 }],
+    expenses: [rent, visits, food, rare, once], plans: [{ month: '2027-01', expenseId: rare.id, amount: 8000 }],
+    payments: [
+      { id: randomUUID(), expenseId: once.id, title: null, date: '2027-01-09', amount: 600 },
+      { id: randomUUID(), expenseId: visits.id, title: null, date: '2027-01-09', amount: 500 },
+      { id: randomUUID(), expenseId: null, title: 'Подарок', date: '2027-01-09', amount: 1000 },
+    ],
+    savings: [{ month: '2027-01', target: 20000, saved: 5000 }],
+  };
+  const january = monthSummary(data, '2027-01');
+  assert.deepEqual([january.income, january.plan, january.spent, january.expected, january.savings, january.left],
+    [145000, 71700, 2100, 72600, 20000, 52400]);
+  const later = monthSummary({ ...data, today: '2027-02-01' }, '2027-01');
+  assert.deepEqual([later.expected, later.savings, later.left], [2100, 5000, 137900]);
+
+  const [first, second] = salaryPeriods(data, '2027-01');
+  assert.deepEqual([first.date, first.until, first.payments.map(item => item.amount), first.spread], ['2027-01-05', '2027-01-19', [700], 15967.74]);
+  assert.deepEqual([second.date, second.until, second.payments.map(item => item.date)], ['2027-01-20', '2027-02-04', ['2027-01-31', '2027-01-31']]);
+});
+
+test('finance keeps finished months, records spending once and reminds about unpaid bills', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const today = Temporal.Now.plainDateISO('Europe/Moscow');
+  let clock = today.subtract({ months: 1 });
+  const app = await buildApp({ origin, now: () => clock.toZonedDateTime({ timeZone: 'Europe/Moscow', plainTime: '12:00' }).toInstant() });
+  const clear = () => pool.query('TRUNCATE planner_expense, planner_payment, planner_expense_month, planner_salary, planner_salary_month, planner_income');
+  await clear();
+  t.after(async () => { await clear(); await app.close(); });
+  assert.equal((await app.inject({ url: api + '/finance' })).statusCode, 401);
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login', headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const call = async (method: 'POST' | 'PUT' | 'DELETE', path: string, payload?: object) =>
+    (await app.inject({ method, url: api + '/finance' + path, headers, payload })).statusCode;
+  const read = async (): Promise<Finance> => (await app.inject({ url: api + '/finance', headers })).json();
+  const { id, createdOn, deletedOn, version, ...input } = expense({ title: 'Интернет', emoji: '🌐', dueDay: today.day, amount: 600 });
+
+  assert.equal(await call('POST', '/expenses', { id, expense: { ...input, kind: 'periodic' } }), 400);
+  assert.equal(await call('POST', '/expenses', { id, expense: input }), 201);
+  const previous = clock.toPlainYearMonth().toString();
+  const month = today.toPlainYearMonth().toString();
+  const amounts = [{ day: 5, amount: 900 }];
+  assert.equal(await call('PUT', '/salary', { month: previous, scope: 'all', amounts }), 200);
+
+  clock = today;
+  assert.equal(await call('PUT', '/expenses/' + id, { version: 1, expense: { ...input, amount: 700 } }), 200);
+  assert.equal(await call('PUT', '/expenses/' + id, { version: 1, expense: input }), 409);
+  assert.equal(await call('PUT', '/salary', { month, scope: 'all', amounts: [{ day: 5, amount: 1000 }] }), 200);
+  let data = await read();
+  assert.deepEqual([previous, month].map(value => plannedFor(data.expenses[0], value, data.plans)), [600, 700]);
+  assert.deepEqual([previous, month].map(value => monthSummary({ ...data, paydays: [5] }, value).income), [900, 1000]);
+  assert.equal(await call('PUT', `/expenses/${id}/months/${previous}`, { amount: 1 }), 400);
+  assert.equal(await call('PUT', `/expenses/${id}/months/${month}`, { amount: 750.5 }), 200);
+
+  const reminder = await paymentReminders(today);
+  assert.match(reminder!.text, /Сегодня нужно оплатить:\n🌐 Интернет · 750,5 ₽/);
+  const button = `paid:${today}:${id}`;
+  assert.ok(Buffer.byteLength(button) <= 64);
+  assert.match(JSON.stringify(await confirmPayment(button, [button])), /✅ 🌐 Интернет/);
+  await confirmPayment(button, [button]);
+  data = await read();
+  assert.deepEqual(data.payments.map(item => [item.expenseId, item.date, item.amount]), [[id, today.toString(), 750.5]]);
+  assert.equal(await paymentReminders(today), null);
+  assert.equal(await confirmPayment(`paid:2020-01-01:${id}`, []), null);
+
+  const payment = { id: randomUUID(), expenseId: null, title: 'Подарок', date: today.toString(), amount: 10 };
+  assert.equal(await call('POST', '/payments', { ...payment, title: null }), 400);
+  assert.equal(await call('POST', '/payments', { ...payment, date: today.add({ days: 1 }).toString() }), 400);
+  assert.equal(await call('POST', '/payments', payment), 201);
+  assert.equal(await call('POST', '/payments', payment), 201);
+  assert.equal(monthSummary(await read(), month).spent, 760.5);
+  assert.equal(await call('DELETE', '/expenses/' + id, { version: 2 }), 204);
+  data = await read();
+  assert.equal(plannedFor(data.expenses[0], previous, data.plans), 600);
+  assert.equal(monthSummary(data, today.add({ months: 1 }).toPlainYearMonth().toString()).rows.length, 0);
+  assert.equal(monthSummary(data, month).spent, 760.5);
 });

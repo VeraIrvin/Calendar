@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, WalletCards } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
 import { day, today } from '../../packages/domain/calendar.js';
 import { goalYear } from '../../packages/domain/goals.js';
@@ -123,6 +123,7 @@ export function Tracker({ signedOut }: { signedOut: () => void }) {
       <div className="profile">
         <button type="button" className="primary" aria-haspopup="dialog" onClick={() => setManager(true)}>Цели</button>
         <a className="icon section-link" href="/calendar/" aria-label="Календарь" title="Календарь"><CalendarDays size={17} /></a>
+        <a className="icon section-link" href="/finance" aria-label="Финансы" title="Финансы"><WalletCards size={17} /></a>
         <SettingsButton unauthorized={signedOut} />
         <LogoutButton signedOut={signedOut} onError={setError} />
       </div>

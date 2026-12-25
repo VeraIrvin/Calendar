@@ -286,6 +286,56 @@ const migrations = [`
 `, `
   ALTER TABLE planner_emotion_day
     ADD COLUMN note text NOT NULL DEFAULT '' CHECK (char_length(note) <= 2000);
+`, `
+  CREATE TABLE planner_expense (
+    id uuid PRIMARY KEY,
+    title text NOT NULL CHECK (char_length(btrim(title)) BETWEEN 1 AND 60),
+    emoji text,
+    kind text NOT NULL CHECK (kind IN ('monthly', 'limit', 'periodic', 'once')),
+    amount numeric(12,2) CHECK (amount > 0),
+    times smallint NOT NULL DEFAULT 1 CHECK (times BETWEEN 1 AND 31),
+    due_day smallint CHECK (due_day BETWEEN 1 AND 31),
+    every_months smallint CHECK (every_months BETWEEN 2 AND 60),
+    starts_on date,
+    remind boolean NOT NULL DEFAULT true,
+    created_on date NOT NULL,
+    deleted_on date,
+    version integer NOT NULL DEFAULT 1,
+    CHECK ((kind IN ('periodic', 'once')) = (starts_on IS NOT NULL)),
+    CHECK ((kind = 'periodic') = (every_months IS NOT NULL)),
+    CHECK (kind = 'monthly' OR (times = 1 AND due_day IS NULL))
+  );
+  CREATE TABLE planner_expense_month (
+    expense_id uuid NOT NULL REFERENCES planner_expense ON DELETE CASCADE,
+    month date NOT NULL CHECK (extract(day FROM month) = 1),
+    amount numeric(12,2) NOT NULL CHECK (amount >= 0),
+    PRIMARY KEY (expense_id, month)
+  );
+  CREATE TABLE planner_payment (
+    id uuid PRIMARY KEY,
+    expense_id uuid REFERENCES planner_expense ON DELETE CASCADE,
+    title text CHECK (char_length(btrim(title)) BETWEEN 1 AND 60),
+    spent_on date NOT NULL,
+    amount numeric(12,2) NOT NULL CHECK (amount > 0),
+    CHECK ((expense_id IS NULL) = (title IS NOT NULL))
+  );
+  CREATE INDEX planner_payment_dates_idx ON planner_payment(spent_on);
+  CREATE TABLE planner_salary (
+    payday smallint PRIMARY KEY CHECK (payday BETWEEN 1 AND 31),
+    amount numeric(12,2) NOT NULL CHECK (amount >= 0)
+  );
+  CREATE TABLE planner_salary_month (
+    month date NOT NULL CHECK (extract(day FROM month) = 1),
+    payday smallint NOT NULL CHECK (payday BETWEEN 1 AND 31),
+    amount numeric(12,2) NOT NULL CHECK (amount >= 0),
+    PRIMARY KEY (month, payday)
+  );
+  CREATE TABLE planner_income (
+    id uuid PRIMARY KEY,
+    title text NOT NULL CHECK (char_length(btrim(title)) BETWEEN 1 AND 60),
+    received_on date NOT NULL,
+    amount numeric(12,2) NOT NULL CHECK (amount > 0)
+  );
 `];
 
 export async function migrate() {

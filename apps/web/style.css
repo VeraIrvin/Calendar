@@ -294,6 +294,8 @@ input[type=date], input[type=time] { min-width: 0; }
   .calendar-day-markers:has(.cycle-calendar-indicator):has(> :nth-child(3)) .event-marker { width: 9px; }
 }
 @media (max-width: 360px) {
+  .site-bar { padding-inline: 8px; gap: 4px; }
+  .profile { gap: 2px; }
   .site-bar .brand { gap: 4px; font-size: 16px; }
   .profile .icon { width: 32px; }
   .page-header h1 { font-size: clamp(18px, 5.7vw, 20px); }

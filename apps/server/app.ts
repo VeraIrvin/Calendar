@@ -19,6 +19,7 @@ import { telegramOwnerRequest } from './telegram-auth.js';
 import { readCycle, registerCycle } from './cycle.js';
 import { picoocEndpoint, registerPicoocIngest, registerWeight } from './weight.js';
 import { healthEndpoint, registerHealthIngest } from './health-steps.js';
+import { registerFinance } from './finance.js';
 import { registerCalendarSettings, withCalendarMarkers } from './calendar-settings.js';
 
 const prefix = '/calendar/api/v1';
@@ -201,6 +202,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
       await registerCycle(calendar, currentDay);
       await registerWeight(calendar, now);
       await registerGoals(calendar, currentDay);
+      await registerFinance(calendar, currentDay);
     });
   }, { prefix });
 
@@ -210,6 +212,9 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
     app.get('/calendar/', (_request, reply) => reply.header('Cache-Control', 'no-cache').sendFile('index.html'));
     app.get('/calendar/emotions', (_request, reply) =>
       reply.header('Cache-Control', 'no-cache').header('X-Robots-Tag', 'noindex').sendFile('emotions.html'));
+    app.get('/finance/', (_request, reply) => reply.redirect('/finance'));
+    app.get('/finance', (_request, reply) =>
+      reply.header('Cache-Control', 'no-cache').header('X-Robots-Tag', 'noindex').sendFile('index.html'));
     app.get('/tracker/', (_request, reply) => reply.redirect('/tracker'));
     app.get('/tracker', (_request, reply) =>
       reply.header('Cache-Control', 'no-cache').header('X-Robots-Tag', 'noindex').sendFile('index.html'));

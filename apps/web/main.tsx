@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ChevronDown, ChevronLeft, ChevronRight, Mountain, Pencil, Plus, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Mountain, Pencil, Plus, WalletCards, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
 import { eventLabel, today } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
@@ -15,6 +15,7 @@ import { MonthPicker } from './month-picker.js';
 import { Brand, cap, LogoutButton, monthLabel, MoscowClock } from './calendar-header.js';
 import { Dialog } from './dialog.js';
 import { Tracker } from './goals.js';
+import { FinancePage } from './finance.js';
 import { Schedule } from './schedule.js';
 import './style.css';
 
@@ -186,6 +187,7 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
           <Plus size={17} aria-hidden="true" /><span>Новое событие</span>
         </button>
         <a className="icon section-link" href="/tracker" aria-label="Трекер целей" title="Трекер целей"><Mountain size={17} /></a>
+        <a className="icon section-link" href="/finance" aria-label="Финансы" title="Финансы"><WalletCards size={17} /></a>
         <SettingsButton unauthorized={signedOut} calendarChanged={() => setRevision(value => value + 1)} />
         <LogoutButton signedOut={signedOut} onError={setError} />
       </div>
@@ -273,7 +275,14 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
 
 }
 
-function App({ tracker }: { tracker: boolean }) {
+const sections = {
+  calendar: { brand: 'Calendar', name: 'Календарь', opening: 'Открываем календарь…', page: Calendar },
+  tracker: { brand: 'Tracker', name: 'Трекер', opening: 'Открываем трекер…', page: Tracker },
+  finance: { brand: 'Finance', name: 'Раздел финансов', opening: 'Открываем финансы…', page: FinancePage },
+} as const;
+
+function App({ section }: { section: keyof typeof sections }) {
+  const { brand, name, opening, page: Page } = sections[section];
   const [user, setUser] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState(false);
   const signOut = useRef(() => setUser(null)).current;
@@ -288,14 +297,15 @@ function App({ tracker }: { tracker: boolean }) {
       });
     return () => controller.abort();
   }, []);
-  if (error) return <main className="login"><div className="login-card"><Brand label={tracker ? 'Tracker' : 'Calendar'} /><p role="alert">{tracker ? 'Трекер пока недоступен.' : 'Календарь пока недоступен.'}</p>
+  if (error) return <main className="login"><div className="login-card"><Brand label={brand} /><p role="alert">{name} пока недоступен.</p>
     <button className="primary" onClick={() => window.location.reload()}>Повторить</button></div></main>;
-  if (user === undefined) return <main className="login"><p role="status">{tracker ? 'Открываем трекер…' : 'Открываем календарь…'}</p></main>;
+  if (user === undefined) return <main className="login"><p role="status">{opening}</p></main>;
   if (user === null) return <Login signedIn={setUser} />;
-  return tracker ? <Tracker signedOut={signOut} /> : <Calendar signedOut={signOut} />;
+  return <Page signedOut={signOut} />;
 }
 
 const guest = /^\/schedule\/?$/.test(window.location.pathname);
-const tracker = /^\/tracker\/?$/.test(window.location.pathname);
-if (tracker) document.title = 'Tracker';
-createRoot(document.getElementById('root')!).render(<StrictMode>{guest ? <Schedule /> : <App tracker={tracker} />}</StrictMode>);
+const { pathname } = window.location;
+const section = /^\/tracker\/?$/.test(pathname) ? 'tracker' : /^\/finance\/?$/.test(pathname) ? 'finance' : 'calendar';
+document.title = guest ? document.title : sections[section].brand;
+createRoot(document.getElementById('root')!).render(<StrictMode>{guest ? <Schedule /> : <App section={section} />}</StrictMode>);
