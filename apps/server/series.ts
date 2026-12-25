@@ -4,7 +4,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 import { asInstant, day, durationMinutes, endAfter, markerInput, nameOrEmojiMessage, recurrenceInput, seriesEventInput, seriesInput } from '../../packages/domain/calendar.js';
 import type { Color, Entry, EventInput, Intensity } from '../../packages/domain/calendar.js';
-import { pool, transaction } from './db.js';
+import { calendarWrite, transaction } from './db.js';
 
 type Series = { id: string; version: number; color: Color; intensity: Intensity; emoji: string | null };
 type Schedule = { date: string; weekdays: number[] | null; weekInterval: number; monthDays: number[] | null; weekendToFriday: boolean };
@@ -153,7 +153,7 @@ async function writeMarker(client: PoolClient, seriesId: string, display: z.infe
 }
 
 async function mutateOccurrence(seriesId: string, date: string, expected: number, mutate: (client: PoolClient, rule: Schedule, emoji: string | null) => Promise<void>) {
-  return transaction(async client => {
+  return calendarWrite(async client => {
     const { rows } = await client.query<{ version: number; open: boolean; emoji: string | null }>(
       'SELECT version, emoji, (stops_on IS NULL OR stops_on > $2::date) AS open FROM planner_series WHERE id=$1 FOR UPDATE',
       [seriesId, date]);
@@ -178,7 +178,7 @@ export async function registerSeries(calendar: FastifyInstance) {
   calendar.post('/series', async (request, reply) => {
     const input = create.safeParse(request.body);
     if (!input.success) return invalid(reply, input.error.issues.find(issue => issue.code === 'custom')?.message);
-    const created = await transaction(async client => {
+    const created = await calendarWrite(async client => {
       const { id: seriesId, event, weekdays, weekInterval, monthDays, weekendToFriday, marker: display } = input.data;
       const { rowCount } = await client.query(
         "INSERT INTO planner_series(id, color, emoji, intensity) VALUES ($1,$2,$3,coalesce($4,'normal')) ON CONFLICT (id) DO NOTHING",
@@ -215,7 +215,8 @@ export async function registerSeries(calendar: FastifyInstance) {
     const params = id.safeParse(request.params);
     const input = z.object({ version }).strict().safeParse(request.body);
     if (!params.success || !input.success) return invalid(reply);
-    const { rowCount } = await pool.query('DELETE FROM planner_series WHERE id=$1 AND version=$2', [params.data.id, input.data.version]);
+    const { rowCount } = await calendarWrite(client =>
+      client.query('DELETE FROM planner_series WHERE id=$1 AND version=$2', [params.data.id, input.data.version]));
     return rowCount ? reply.code(204).send() : conflict(reply);
   });
 

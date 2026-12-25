@@ -8,11 +8,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
-import { asInstant, month, monthGrid, oneOffInput, zone } from '../../packages/domain/calendar.js';
-import type { Entry, EventInput } from '../../packages/domain/calendar.js';
+import { month, monthGrid, oneOffInput, zone } from '../../packages/domain/calendar.js';
 import { projectSchedule } from '../../packages/domain/schedule.js';
-import { pool, transaction } from './db.js';
-import { expandSeries, registerSeries } from './series.js';
+import { calendarWrite, pool, transaction } from './db.js';
+import { calendarEntries, insertEvent, updateEvent, deleteEvent } from './calendar-store.js';
+import { registerSeries } from './series.js';
 import { registerGoals } from './goals.js';
 import { registerEmotions } from './emotions.js';
 import { readCycle, registerCycle } from './cycle.js';
@@ -33,15 +33,6 @@ const identifier = z.object({ id: z.uuid() });
 const createEntry = z.object({ id: z.uuid(), event: oneOffInput }).strict();
 const updateEntry = z.object({ version: z.number().int().positive(), event: oneOffInput }).strict();
 const deleteEntry = z.object({ version: z.number().int().positive() }).strict();
-const columns = `id, version, title, kind, color, emoji, intensity, notes,
-  to_char(starts_on, 'YYYY-MM-DD') AS date,
-  to_char(ends_on, 'YYYY-MM-DD') AS "endDate",
-  to_char(starts_at AT TIME ZONE 'Europe/Moscow', 'HH24:MI') AS "startTime",
-  to_char(ends_at AT TIME ZONE 'Europe/Moscow', 'HH24:MI') AS "endTime",
-  CASE WHEN unavailable_from IS NOT NULL THEN json_build_object(
-    'from', to_char(unavailable_from, 'YYYY-MM-DD'), 'through', to_char(unavailable_through, 'YYYY-MM-DD')
-  ) END AS unavailability`;
-
 const publicScheduleResponse = {
   type: 'object',
   properties: {
@@ -57,30 +48,6 @@ const publicScheduleResponse = {
     } } },
   },
 };
-
-async function calendarEntries(first: string, last: string): Promise<Entry[]> {
-  return transaction(async client => {
-    await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    const { rows } = await client.query<Entry>(`
-      SELECT ${columns} FROM planner_event
-      WHERE daterange(starts_on, ends_on, '[]') && daterange($1::date, $2::date, '[]')
-    `, [first, last]);
-    return [...rows, ...await expandSeries(client, first, last)];
-  });
-}
-
-function values(entry: EventInput) {
-  const end = entry.kind === 'note' ? entry.date : entry.endDate ?? entry.date;
-  return [
-    entry.title, entry.kind, entry.date, end,
-    entry.kind === 'timed' ? asInstant(entry.date, entry.startTime!) : null,
-    entry.kind === 'timed' ? asInstant(end, entry.endTime!) : null,
-    entry.color, entry.notes ?? '',
-    entry.unavailability?.from ?? null, entry.unavailability?.through ?? null,
-    entry.emoji ?? null,
-    entry.intensity ?? null,
-  ];
-}
 
 const invalid = (reply: FastifyReply, message = 'Проверь данные и попробуй снова.') =>
   reply.code(400).send({ message });
@@ -204,35 +171,24 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
         const input = createEntry.safeParse(request.body);
         if (!input.success) return invalid(reply, input.error.issues.find(issue => issue.code === 'custom')?.message);
         const { id, event } = input.data;
-        const { rows } = await pool.query<Entry>(`
-          INSERT INTO planner_event(id, title, kind, starts_on, ends_on, starts_at, ends_at, color, notes, unavailable_from, unavailable_through, emoji, intensity)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,coalesce($13,'normal')) ON CONFLICT (id) DO NOTHING
-          RETURNING ${columns}
-        `, [id, ...values(event)]);
-        if (rows[0]) return reply.code(201).send(rows[0]);
-        const found = await pool.query<Entry>(`SELECT ${columns} FROM planner_event WHERE id=$1`, [id]);
-        return found.rows[0] ?? conflict(reply);
+        const result = await calendarWrite(client => insertEvent(client, id, event));
+        if (result.created) return reply.code(201).send(result.entry);
+        return result.entry ?? conflict(reply);
       });
       calendar.put('/events/:id', async (request, reply) => {
         const params = identifier.safeParse(request.params);
         const input = updateEntry.safeParse(request.body);
         if (!params.success) return invalid(reply);
         if (!input.success) return invalid(reply, input.error.issues.find(issue => issue.code === 'custom')?.message);
-        const { rows } = await pool.query<Entry>(`
-          UPDATE planner_event SET title=$3, kind=$4, starts_on=$5, ends_on=$6, starts_at=$7,
-            ends_at=$8, color=$9, notes=$10, unavailable_from=$11, unavailable_through=$12, emoji=$13,
-            intensity=coalesce($14,intensity), version=version+1
-          WHERE id=$1 AND version=$2 RETURNING ${columns}
-        `, [params.data.id, input.data.version, ...values(input.data.event)]);
-        return rows[0] ?? conflict(reply);
+        const entry = await calendarWrite(client => updateEvent(client, params.data.id, input.data.version, input.data.event));
+        return entry ?? conflict(reply);
       });
       calendar.delete('/events/:id', async (request, reply) => {
         const params = identifier.safeParse(request.params);
         const input = deleteEntry.safeParse(request.body);
         if (!params.success || !input.success) return invalid(reply);
-        const deleted = await pool.query('DELETE FROM planner_event WHERE id=$1 AND version=$2',
-          [params.data.id, input.data.version]);
-        return deleted.rowCount ? reply.code(204).send() : conflict(reply);
+        const deleted = await calendarWrite(client => deleteEvent(client, params.data.id, input.data.version));
+        return deleted ? reply.code(204).send() : conflict(reply);
       });
       await registerSeries(calendar);
       await registerCalendarSettings(calendar);

@@ -1,7 +1,9 @@
 services:
   app:
     image: ${PLANNER_APP_IMAGE:?The release must provide the tested app image ID}
-    env_file: /srv/planner/.config/planner/app.env
+    env_file:
+      - /srv/planner/.config/planner/app.env
+      - /srv/planner/.config/planner/telegram.env
     environment:
       PLANNER_ORIGIN: https://verairvin.com
       PLANNER_HOST: 0.0.0.0

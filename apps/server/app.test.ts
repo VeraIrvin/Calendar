@@ -4,6 +4,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
 import { Temporal } from '@js-temporal/polyfill';
 import { buildApp } from './app.js';
+import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
+import type { Draft } from './telegram-intent.js';
 import { migrate, pool } from './db.js';
 import { asInstant, monthGrid } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
@@ -922,4 +924,96 @@ test('Picooc ingestion is authenticated and idempotent and updates weight histor
   assert.equal((await submit(payload)).statusCode, 200);
   const deleted = await pool.query('SELECT id FROM planner_weight_measurement WHERE id=$1', [id]);
   assert.equal(deleted.rowCount, 0);
+});
+
+test('Telegram shares private events and public availability and rechecks an overlapping booking', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const app = await buildApp({ origin, now: () => Temporal.Instant.from('2092-03-01T12:00:00Z') });
+  const blockerId = randomUUID();
+  const title = 'Telegram ' + randomUUID();
+  const date = '2092-03-05';
+  const baseId = Date.now();
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_event WHERE id=$1 OR title=$2', [blockerId, title]);
+    await pool.query('DELETE FROM planner_telegram_command WHERE update_id BETWEEN $1 AND $2', [baseId, baseId + 3]);
+    await app.close();
+  });
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  assert.equal(login.statusCode, 200);
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const draft: Draft = {
+    intent: 'create_event', title, date, time: '19:00', newDate: null, newTime: null,
+    durationMinutes: 120, allDay: false, question: null,
+  };
+  const create = () => executeTelegramCommand(baseId, draft, true);
+  const first = await create();
+  assert.equal(first.buttons?.[0].callback_data, `save:${baseId}:1`);
+  assert.equal((await pool.query('SELECT id FROM planner_event WHERE title=$1', [title])).rowCount, 0);
+  const blocker = { title: 'Private conflict', kind: 'timed', date, startTime: '20:00', endTime: '22:00', color: 'green' };
+  const written = await app.inject({ method: 'POST', url: api + '/events', headers, payload: { id: blockerId, event: blocker } });
+  assert.equal(written.statusCode, 201);
+  const changed = await telegramDecision(baseId, 'save', 1);
+  assert.match(changed.text, /Расписание изменилось/);
+  assert.equal(changed.buttons?.[0].callback_data, `save:${baseId}:2`);
+  assert.match((await telegramDecision(baseId, 'save', 1)).text, /новом сообщении/);
+  assert.match((await telegramDecision(baseId, 'save', 2)).text, /Добавила/);
+  assert.deepEqual(await create(), await create());
+  assert.equal((await pool.query('SELECT id FROM planner_event WHERE title=$1', [title])).rowCount, 1);
+  assert.ok((await executeTelegramCommand(baseId + 1, { ...draft, intent: 'agenda' })).text.includes(title));
+  const month = await app.inject({ url: api + '/months/2092-03', headers });
+  assert.ok((month.json().entries as Entry[]).some(entry => entry.title === title));
+  const guest = await app.inject({ url: api + '/public/schedule?month=2092-03' });
+  assert.equal(guest.statusCode, 200);
+  assert.ok(!guest.body.includes(title) && !guest.body.includes(blocker.title));
+  assert.deepEqual(guest.json().days.find((day: { date: string }) => day.date === date).intervals,
+    [{ start: '19:00', end: '22:00' }]);
+  assert.match((await telegramDecision(baseId, 'undo')).text, /отменено/);
+  assert.equal((await pool.query('SELECT id FROM planner_event WHERE title=$1', [title])).rowCount, 0);
+});
+
+test('Telegram finds events across Russian case endings, confirms the match and reverts moves and cancellations', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const tag = randomUUID().slice(0, 8);
+  const title = `Встреча с Вероникой ${tag}`;
+  const baseId = Date.now() + 1000;
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_event WHERE title=$1', [title]);
+    await pool.query('DELETE FROM planner_telegram_command WHERE update_id BETWEEN $1 AND $2', [baseId, baseId + 9]);
+  });
+  const stored = async () => (await pool.query(
+    "SELECT to_char(starts_at AT TIME ZONE 'Europe/Moscow', 'YYYY-MM-DD HH24:MI') AS start FROM planner_event WHERE title=$1", [title]
+  )).rows.map(row => row.start);
+  const draft: Draft = {
+    intent: 'create_event', title, date: '2092-04-10', time: '19:00', newDate: null, newTime: null,
+    durationMinutes: 60, allDay: false, question: null,
+  };
+  assert.match((await executeTelegramCommand(baseId, { ...draft, time: null })).text, /Во сколько/);
+  const vacation = randomUUID();
+  await pool.query(`INSERT INTO planner_event(id,title,kind,starts_on,ends_on,color,notes,unavailable_from,unavailable_through)
+    VALUES ($1,'Отпуск','period','2092-04-01','2092-04-20','green','','2092-04-01','2092-04-20')`, [vacation]);
+  t.after(() => pool.query('DELETE FROM planner_event WHERE id=$1', [vacation]));
+  assert.match((await executeTelegramCommand(baseId, { ...draft, durationMinutes: null })).text, /Добавила.*10 апреля 2092.*19:00–20:00/);
+
+  const spoken = { ...draft, title: `встречу с Вероникой ${tag}`, time: null, durationMinutes: null };
+  const move = await executeTelegramCommand(baseId + 1, { ...spoken, intent: 'move_event', newDate: '2092-04-11' });
+  assert.match(move.text, /Перенести/);
+  assert.deepEqual(await stored(), ['2092-04-10 19:00']);
+  assert.match((await telegramDecision(baseId + 1, 'save', 1)).text, /Перенесла/);
+  assert.deepEqual(await stored(), ['2092-04-11 19:00']);
+  assert.match((await telegramDecision(baseId + 1, 'undo')).text, /отменено/);
+  assert.deepEqual(await stored(), ['2092-04-10 19:00']);
+
+  const cancel = { ...spoken, intent: 'cancel_event' as const };
+  await executeTelegramCommand(baseId + 2, cancel);
+  assert.match((await telegramDecision(baseId + 2, 'skip')).text, /Пропустила/);
+  assert.deepEqual(await stored(), ['2092-04-10 19:00']);
+  await executeTelegramCommand(baseId + 3, cancel);
+  assert.match((await telegramDecision(baseId + 3, 'save', 1)).text, /Отменила/);
+  assert.deepEqual(await stored(), []);
+  assert.match((await telegramDecision(baseId + 3, 'undo')).text, /отменено/);
+  assert.deepEqual(await stored(), ['2092-04-10 19:00']);
+  assert.match((await executeTelegramCommand(baseId + 4, { ...cancel, title: 'стоматолог' })).text, /не нашла/);
 });

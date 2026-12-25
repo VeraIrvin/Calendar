@@ -4,6 +4,7 @@
   "scripts": {
     "dev:api": "node --env-file-if-exists=.env --import tsx apps/server/index.ts",
     "dev:web": "vite",
+    "dev:telegram": "node --env-file-if-exists=.env --import tsx apps/server/telegram-preview.ts",
     "build": "tsc -p tsconfig.server.json && vite build",
     "check": "tsc --noEmit",
     "start": "node dist/server/apps/server/index.js",

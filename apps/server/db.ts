@@ -26,6 +26,13 @@ export async function transaction<T>(work: (client: PoolClient) => Promise<T>): 
   }
 }
 
+export function calendarWrite<T>(work: (client: PoolClient) => Promise<T>) {
+  return transaction(async client => {
+    await client.query('SELECT pg_advisory_xact_lock(58419722)');
+    return work(client);
+  });
+}
+
 const migrations = [`
   CREATE TABLE planner_owner (
     id integer PRIMARY KEY CHECK (id = 1),
@@ -255,6 +262,16 @@ const migrations = [`
     name text NOT NULL,
     month smallint NOT NULL,
     day smallint NOT NULL
+  );
+`, `
+  CREATE TABLE planner_telegram_command (
+    update_id bigint PRIMARY KEY,
+    action jsonb,
+    conflict_entries jsonb NOT NULL DEFAULT '[]',
+    revision integer NOT NULL DEFAULT 1,
+    state text NOT NULL CHECK (state IN ('pending', 'saved', 'skipped', 'undone')),
+    result jsonb,
+    created_at timestamptz NOT NULL DEFAULT now()
   );
 `];
 

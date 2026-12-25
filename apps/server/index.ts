@@ -1,5 +1,6 @@
 import { buildApp } from './app.js';
 import { migrate, pool } from './db.js';
+import { runTelegramBot } from './telegram-bot.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const origin = process.env.PLANNER_ORIGIN ?? 'http://127.0.0.1:5173';
@@ -28,8 +29,11 @@ if (initialSeed) {
 }
 const app = await buildApp({ origin, originAliases, web: process.env.NODE_ENV === 'production', log: true });
 await app.listen({ host: process.env.PLANNER_HOST ?? '127.0.0.1', port: Number(process.env.PLANNER_PORT ?? 3000) });
+const stop = new AbortController();
+const bot = process.env.TELEGRAM_BOT_ENABLED === '1' ? runTelegramBot(stop.signal) : undefined;
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {
-    void app.close().then(() => pool.end());
+    stop.abort();
+    void Promise.all([app.close(), bot]).then(() => pool.end());
   });
 }
