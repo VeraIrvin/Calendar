@@ -629,6 +629,7 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   t.after(async () => {
     await pool.query('DELETE FROM planner_goal WHERE id=$1', [goalId]);
     await pool.query("DELETE FROM planner_sleep WHERE day='2027-01-10'");
+    await pool.query("DELETE FROM planner_pulse WHERE day='2027-01-10'");
     await app.close();
   });
   const login = await app.inject({ method: 'POST', url: api + '/auth/login',
@@ -690,9 +691,9 @@ test('Apple Health imports only authorized daily step totals and preserves manua
     sleepStart: '2027-01-09 23:40:10 +0400', sleepEnd: '2027-01-10 07:22:00 +0400', source: 'Apple Watch' };
   const sleepMetric = (item: object) => ({ name: 'sleep_analysis', units: 'hr', data: [item] });
   const stepMetric = { ...exportBody.data.metrics[0], data: [{ date: '2027-01-07 00:00:00 +0400', qty: 4100 }] };
-  const readSleep = async () => (await app.inject({ url: api + '/sleep', headers })).json().nights
+  const readSleep = async () => (await app.inject({ url: api + '/health', headers })).json().nights
     .filter((item: { date: string }) => item.date === '2027-01-10');
-  assert.equal((await app.inject({ url: api + '/sleep' })).statusCode, 401);
+  assert.equal((await app.inject({ url: api + '/health' })).statusCode, 401);
   const both = await upload({ data: { metrics: [stepMetric, sleepMetric(night)] } });
   assert.equal(both.json().processed, 2, both.body);
   const stored = [{ date: '2027-01-10', asleep: 450, core: 255, deep: 75, rem: 120, awake: 12, start: '23:40', end: '07:22' }];
@@ -703,6 +704,15 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   const segment = { startDate: '2027-01-10 00:00:00 +0400', value: 'Core', qty: 1 };
   assert.equal((await upload({ data: { metrics: [sleepMetric(segment)] } })).statusCode, 400);
   assert.equal((await upload({ data: { metrics: [stepMetric, sleepMetric(segment)] } })).json().processed, 1);
+  const pulseDate = '2027-01-10 00:00:00 +0400';
+  const pulse = { name: 'heart_rate', units: 'count/min', data: [{ date: pulseDate, Min: 51, Avg: 74.6, Max: 138 }] };
+  const resting = { name: 'resting_heart_rate', units: 'count/min', data: [{ date: pulseDate, qty: 61 }] };
+  const unused = { name: 'active_energy', units: 'kcal', data: [{ date: pulseDate, qty: 300 }] };
+  assert.equal((await upload({ data: { metrics: [unused] } })).statusCode, 400);
+  assert.equal((await upload({ data: { metrics: [unused, pulse, resting] } })).json().processed, 2);
+  const health = (await app.inject({ url: api + '/health', headers })).json();
+  assert.deepEqual(health.pulse.filter((item: { date: string }) => item.date === '2027-01-10'),
+    [{ date: '2027-01-10', resting: 61, low: 51, average: 75, high: 138 }]);
   assert.equal((await app.inject({ method: 'DELETE', url: settings, headers })).statusCode, 204);
   assert.equal((await upload(exportBody)).statusCode, 401);
   assert.equal((await read()).steps, 9100);

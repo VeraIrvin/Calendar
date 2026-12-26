@@ -1,0 +1,46 @@
+.health-block { margin-top: 20px; margin-bottom: 20px; color: #2b2c4d; }
+.health-title { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.health-title h2 { font: 650 clamp(20px, 2.4vw, 29px)/1.08 var(--tracker-display-font); letter-spacing: -.025em; }
+.health-block .money-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; }
+.health-card { display: flex; flex-direction: column; gap: 13px; }
+.health-sleep { --bar: #6f78d6; --bar-strong: #38398c; --tint: #e8e9fa; --icon: #5159b8; --panel: linear-gradient(180deg, #f5f5fe, #e2e5f9); }
+.health-pulse { --bar: #f3a9b5; --bar-strong: #c92f50; --tint: #fde7eb; --icon: #cc3a59; --panel: linear-gradient(180deg, #fff6f7, #fbe0e5); }
+.health-heading { display: flex; align-items: center; gap: 10px; }
+.health-heading h3 { margin: 0; font: 600 clamp(19px, 2vw, 25px)/1.08 var(--tracker-display-font); letter-spacing: -.025em; }
+.health-heading p, .health-summary { color: #66677f; font-size: 13px; }
+.health-heading p { margin-top: 3px; }
+.health-icon { display: grid; place-items: center; flex: none; width: 39px; height: 39px; color: var(--icon); background: var(--tint); border-radius: 12px; }
+.health-panel {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 200px;
+  padding: 18px; border-radius: 18px; background: var(--panel); text-align: center;
+}
+.health-panel > strong { font-size: clamp(28px, 4vw, 40px); line-height: 1.1; letter-spacing: -.02em; }
+.health-panel > strong small { font-size: .45em; font-weight: 600; letter-spacing: 0; }
+.health-panel > p { color: #5b5c76; font-size: 15px; }
+.health-panel dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 100%; margin: 10px 0 0; }
+.health-panel dt { color: #5b5c76; font-size: 13px; }
+.health-panel dd { margin: 2px 0 0; font-size: 19px; font-weight: 650; }
+.health-panel ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 18px; width: 100%; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.health-panel li { display: flex; align-items: center; gap: 6px; text-align: left; }
+.health-panel li i { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+.health-panel li b { margin-left: auto; white-space: nowrap; font-weight: 650; }
+.sleep-phases { display: flex; gap: 2px; width: 100%; height: 16px; margin-top: 10px; }
+.sleep-phases i { flex: 1 1 0; min-width: 3px; border-radius: 4px; }
+.health-sleep .sleep-deep { background: #38398c; }
+.health-sleep .sleep-core { background: #6f78d6; }
+.health-sleep .sleep-rem { background: #58b3d8; }
+.health-sleep .sleep-awake { background: #f0a26b; }
+.health-chart { position: relative; height: 215px; margin-top: auto; padding: 20px 14px 32px 42px; border-radius: 18px; background: #fafafd; }
+.health-lines { position: absolute; inset: 20px 14px 32px 42px; }
+.health-lines span { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid #e4e5ef; color: #66677f; font-size: 12px; line-height: 0; text-indent: -32px; white-space: nowrap; }
+.health-chart ul { position: relative; display: flex; gap: clamp(2px, .6vw, 8px); height: 100%; margin: 0; padding: 0; list-style: none; }
+.health-chart li { position: relative; flex: 1 1 0; min-width: 0; }
+.health-chart li i { position: absolute; left: 50%; width: 100%; max-width: 34px; transform: translateX(-50%); border-radius: 4px 4px 0 0; background: var(--bar); }
+.health-pulse .health-chart li i { max-width: 14px; border-radius: 7px; }
+.health-chart li b { position: absolute; left: 50%; width: 8px; height: 8px; transform: translate(-50%, 50%); border-radius: 50%; background: var(--bar-strong); }
+.health-chart li span { position: absolute; top: calc(100% + 9px); left: 50%; transform: translateX(-50%); color: #66677f; font-size: 12px; line-height: 1; white-space: nowrap; }
+@media (max-width: 680px) {
+  .health-block .money-cards, .health-panel ul { grid-template-columns: minmax(0, 1fr); }
+  .health-chart li span { font-size: 11px; }
+  .health-chart li b { width: 6px; height: 6px; }
+}

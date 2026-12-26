@@ -11,7 +11,7 @@ import { HabitsGarden } from './habits-garden.js';
 import { StepsBlock } from './steps.js';
 import { EmotionsBlock } from './emotions.js';
 import { CycleBlock } from './cycle.js';
-import { SleepBlock } from './sleep.js';
+import { HealthBlock } from './health.js';
 import { WeightBlock } from './weight.js';
 
 function YearPicker({ year, choose }: { year: number; choose: (value: number) => void }) {
@@ -142,7 +142,7 @@ export function Tracker({ signedOut }: { signedOut: () => void }) {
         goToCurrentYear={() => selectYear(current.year)} />
       <StepsBlock key={'steps-' + start.toString()} start={start} current={current} revision={revision} unauthorized={signedOut}
         goToCurrentYear={() => selectYear(current.year)} />
-      <SleepBlock current={current} unauthorized={signedOut} />
+      <HealthBlock current={current} unauthorized={signedOut} />
       <EmotionsBlock key={start.year} initialYear={start.year} current={current} unauthorized={signedOut} />
       <WeightBlock key={'weight-' + start.year} initialYear={start.year} current={current} unauthorized={signedOut} />
       <CycleBlock key={'cycle-' + start.year} initialYear={start.year} current={current} unauthorized={signedOut} />

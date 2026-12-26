@@ -1,0 +1,175 @@
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import { HeartPulse, MoonStar } from 'lucide-react';
+import { Temporal } from '@js-temporal/polyfill';
+import { average, duration } from '../../packages/domain/health.js';
+import type { PulseDay, SleepNight } from '../../packages/domain/health.js';
+import { api, ApiError, description } from './api.js';
+import './health.css';
+
+const phases = [
+  { key: 'deep', label: 'Глубокий' }, { key: 'core', label: 'Базовый' }, { key: 'rem', label: 'Быстрый' }, { key: 'awake', label: 'Без сна' },
+] as const;
+const periods = [{ id: 'week', label: 'Неделя' }, { id: 'month', label: 'Месяц' }, { id: 'year', label: 'Год' }] as const;
+type Period = (typeof periods)[number]['id'];
+type Health = { nights: SleepNight[]; pulse: PulseDay[] };
+type Slot = { key: string; label: string; title: string };
+type Bar = Slot & { low: number; high: number; mark?: number | null; value: string };
+type Scale = { min: number; max: number; step: number; unit: string };
+
+const text = (date: Temporal.PlainDate, options: Intl.DateTimeFormatOptions) => date.toLocaleString('ru-RU', options);
+const dayLabel = (date: string) => text(Temporal.PlainDate.from(date), { day: 'numeric', month: 'long' });
+
+/** Days of the week or month, or months of the year. The key is the beginning of every date that belongs to the slot. */
+function slots(period: Period, current: Temporal.PlainDate): Slot[] {
+  if (period === 'year') {
+    return Array.from({ length: 12 }, (_, index) => {
+      const month = current.toPlainYearMonth().subtract({ months: 11 - index });
+      const date = month.toPlainDate({ day: 1 });
+      return { key: month.toString(), title: 'В среднем за ' + text(date, { month: 'long' }), label: text(date, { month: 'short' }).replace('.', '') };
+    });
+  }
+  const count = period === 'week' ? 7 : 30;
+  return Array.from({ length: count }, (_, index) => {
+    const back = count - 1 - index;
+    const date = current.subtract({ days: back });
+    return {
+      key: date.toString(), title: text(date, { day: 'numeric', month: 'long' }),
+      label: count === 7 ? text(date, { weekday: 'short' }) : back % 7 ? '' : text(date, { day: 'numeric', month: 'short' }).replace('.', ''),
+    };
+  });
+}
+
+function Chart({ bars, scale: { min, max, step, unit } }: { bars: Bar[]; scale: Scale }) {
+  const place = (value: number) => (value - min) / (max - min) * 100 + '%';
+  const lines = Array.from({ length: Math.floor((max - min) / step) + 1 }, (_, index) => min + index * step);
+  return <div className="health-chart">
+    <div className="health-lines" aria-hidden="true">
+      {lines.map(value => <span key={value} style={{ bottom: place(value) }}>{value}{unit}</span>)}
+    </div>
+    <ul>{bars.map(bar => <li key={bar.key} title={`${bar.title}: ${bar.value}`} aria-label={`${bar.title}: ${bar.value}`}>
+      {bar.high > bar.low && <i style={{ bottom: place(bar.low), top: `calc(100% - ${place(bar.high)})` }} />}
+      {bar.mark && <b style={{ bottom: place(bar.mark) }} />}
+      <span aria-hidden="true">{bar.label}</span>
+    </li>)}</ul>
+  </div>;
+}
+
+function Card({ kind, title, note, icon, panel, summary, chart }: {
+  kind: string; title: string; note: string; icon: ReactNode; panel: ReactNode; summary: string; chart: ReactNode;
+}) {
+  return <section className={'money-card health-card health-' + kind} aria-label={title}>
+    <header className="health-heading">
+      <span className="health-icon">{icon}</span>
+      <div><h3>{title}</h3><p>{note}</p></div>
+    </header>
+    <div className="health-panel">{panel}</div>
+    {chart && <><p className="health-summary">{summary}</p>{chart}</>}
+  </section>;
+}
+
+function SleepCard({ nights, period, current }: { nights: SleepNight[]; period: Period; current: Temporal.PlainDate }) {
+  const last = nights.at(-1);
+  const known = last ? phases.filter(phase => last[phase.key] > 0) : [];
+  const bars = slots(period, current).map((slot): Bar => {
+    const minutes = average(nights.filter(night => night.date.startsWith(slot.key)).map(night => night.asleep));
+    return { ...slot, low: 0, high: (minutes ?? 0) / 60, value: minutes === null ? 'нет данных' : duration(minutes) };
+  });
+  const first = slots(period, current)[0].key;
+  const mean = average(nights.filter(night => night.date >= first).map(night => night.asleep));
+  return <Card kind="sleep" title="Сон" icon={<MoonStar size={20} aria-hidden="true" />}
+    note={!last || last.date === current.toString() ? 'Сегодня ночью' : 'Ночь на ' + dayLabel(last.date)}
+    panel={last ? <>
+      <strong>{duration(last.asleep)}</strong>
+      <p>{last.start} — {last.end}</p>
+      {known.some(phase => phase.key !== 'awake') && <>
+        <div className="sleep-phases" aria-hidden="true">
+          {known.map(phase => <i key={phase.key} className={'sleep-' + phase.key} style={{ flexGrow: last[phase.key] }} />)}
+        </div>
+        <ul>{known.map(phase => <li key={phase.key}>
+          <i className={'sleep-' + phase.key} />{phase.label}<b>{duration(last[phase.key])}</b>
+        </li>)}</ul>
+      </>}
+    </> : <p>Здесь появится первая ночь, проведённая в часах.</p>}
+    summary={mean === null ? 'За этот период записей нет' : 'В среднем ' + duration(mean)}
+    chart={last && <Chart bars={bars} scale={{ min: 0, max: Math.max(8, Math.ceil(Math.max(...bars.map(bar => bar.high)) / 2) * 2), step: 4, unit: ' ч' }} />} />;
+}
+
+function PulseCard({ pulse, period, current }: { pulse: PulseDay[]; period: Period; current: Temporal.PlainDate }) {
+  // The resting pulse of today appears only after some hours, until then the previous one is shown.
+  const last = pulse.findLast(day => day.resting !== null) ?? pulse.at(-1);
+  const bars = slots(period, current).map((slot): Bar => {
+    const days = pulse.filter(day => day.date.startsWith(slot.key));
+    const [low, high, mark] = [average(days.map(day => day.low)), average(days.map(day => day.high)), average(days.map(day => day.resting))];
+    const value = [low !== null && `${low}–${high}`, mark !== null && `в покое ${mark}`].filter(Boolean).join(', ');
+    return { ...slot, low: low ?? 0, high: high ?? 0, mark, value: value || 'нет данных' };
+  });
+  const first = slots(period, current)[0].key;
+  const mean = average(pulse.filter(day => day.date >= first).map(day => day.resting));
+  const shown = bars.flatMap(bar => [...(bar.high ? [bar.low, bar.high] : []), ...(bar.mark ? [bar.mark] : [])]);
+  const min = shown.length ? Math.floor(Math.min(...shown) / 20) * 20 : 40;
+  const max = shown.length ? Math.max(min + 40, Math.ceil(Math.max(...shown) / 20) * 20) : 120;
+  return <Card kind="pulse" title="Пульс" icon={<HeartPulse size={20} aria-hidden="true" />}
+    note={!last || last.date === current.toString() ? 'Сегодня' : dayLabel(last.date)}
+    panel={last ? <>
+      <strong>{last.resting ?? last.average}<small> уд/мин</small></strong>
+      <p>{last.resting === null ? 'в среднем за день' : 'в покое'}</p>
+      {last.low !== null && <dl>
+        <div><dt>Минимум</dt><dd>{last.low}</dd></div>
+        <div><dt>В среднем</dt><dd>{last.average}</dd></div>
+        <div><dt>Максимум</dt><dd>{last.high}</dd></div>
+      </dl>}
+    </> : <p>Здесь появится пульс после выгрузки из Apple Health.</p>}
+    summary={mean === null ? 'Полоса — от минимума до максимума' : `В покое в среднем ${mean}. Полоса — от минимума до максимума, точка — в покое`}
+    chart={last && <Chart bars={bars} scale={{ min, max, step: max - min > 100 ? 40 : 20, unit: '' }} />} />;
+}
+
+export function HealthBlock({ current, unauthorized }: { current: Temporal.PlainDate; unauthorized: () => void }) {
+  const [health, setHealth] = useState<Health>();
+  const [period, setPeriod] = useState<Period>('week');
+  const [error, setError] = useState('');
+  const currentKey = current.toString();
+
+  useEffect(() => {
+    let pending: AbortController | undefined;
+    async function read() {
+      if (document.visibilityState === 'hidden') return;
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      try {
+        const result = await api<Health>('/health', 'GET', undefined, controller.signal);
+        if (controller.signal.aborted) return;
+        setHealth(result);
+        setError('');
+      } catch (failure) {
+        if (controller.signal.aborted) return;
+        if (failure instanceof ApiError && failure.status === 401) unauthorized();
+        else setError(description(failure));
+      }
+    }
+    void read();
+    const timer = window.setInterval(read, 60_000);
+    document.addEventListener('visibilitychange', read);
+    return () => {
+      pending?.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', read);
+    };
+  }, [currentKey, unauthorized]);
+
+  return <section className="money-block health-block" aria-labelledby="health-heading">
+    <header className="health-title">
+      <h2 id="health-heading">Здоровье</h2>
+      <div className="segments" role="group" aria-label="Период графиков здоровья">
+        {periods.map(item => <button key={item.id} type="button" aria-pressed={item.id === period}
+          onClick={() => setPeriod(item.id)}>{item.label}</button>)}
+      </div>
+    </header>
+    {error && <p className="error" role="alert">{error}</p>}
+    {health ? <div className="money-cards">
+      <SleepCard nights={health.nights} period={period} current={current} />
+      <PulseCard pulse={health.pulse} period={period} current={current} />
+    </div> : !error && <p role="status">Загружаем здоровье…</p>}
+  </section>;
+}

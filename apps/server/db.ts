@@ -367,6 +367,15 @@ const migrations = [`
     ended_at timestamp NOT NULL,
     updated_at timestamptz NOT NULL
   );
+`, `
+  CREATE TABLE planner_pulse (
+    day date PRIMARY KEY,
+    resting smallint,
+    low smallint,
+    average smallint,
+    high smallint,
+    updated_at timestamptz NOT NULL
+  );
 `];
 
 export async function migrate() {
