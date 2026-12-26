@@ -355,6 +355,18 @@ const migrations = [`
     PRIMARY KEY (expense_id, month)
   );
   ALTER TABLE planner_income ADD COLUMN vacation boolean NOT NULL DEFAULT false;
+`, `
+  CREATE TABLE planner_sleep (
+    day date PRIMARY KEY,
+    asleep smallint NOT NULL CHECK (asleep BETWEEN 1 AND 1440),
+    core smallint NOT NULL,
+    deep smallint NOT NULL,
+    rem smallint NOT NULL,
+    awake smallint NOT NULL,
+    started_at timestamp NOT NULL,
+    ended_at timestamp NOT NULL,
+    updated_at timestamptz NOT NULL
+  );
 `];
 
 export async function migrate() {

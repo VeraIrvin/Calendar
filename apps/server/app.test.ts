@@ -628,6 +628,7 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   const goalId = randomUUID();
   t.after(async () => {
     await pool.query('DELETE FROM planner_goal WHERE id=$1', [goalId]);
+    await pool.query("DELETE FROM planner_sleep WHERE day='2027-01-10'");
     await app.close();
   });
   const login = await app.inject({ method: 'POST', url: api + '/auth/login',
@@ -685,6 +686,23 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   assert.deepEqual(result.days, { '2027-01-08': 5200, '2027-01-09': 9100 });
   assert.deepEqual(result.targets, [{ ...target, amount: '8000.00' }]);
   assert.equal(result.annual, 14300);
+  const night = { date: '2027-01-10 00:00:00 +0400', totalSleep: 7.5, asleep: 0, core: 4.25, deep: 1.25, rem: 2, awake: .2, inBed: 0,
+    sleepStart: '2027-01-09 23:40:10 +0400', sleepEnd: '2027-01-10 07:22:00 +0400', source: 'Apple Watch' };
+  const sleepMetric = (item: object) => ({ name: 'sleep_analysis', units: 'hr', data: [item] });
+  const stepMetric = { ...exportBody.data.metrics[0], data: [{ date: '2027-01-07 00:00:00 +0400', qty: 4100 }] };
+  const readSleep = async () => (await app.inject({ url: api + '/sleep', headers })).json().nights
+    .filter((item: { date: string }) => item.date === '2027-01-10');
+  assert.equal((await app.inject({ url: api + '/sleep' })).statusCode, 401);
+  const both = await upload({ data: { metrics: [stepMetric, sleepMetric(night)] } });
+  assert.equal(both.json().processed, 2, both.body);
+  const stored = [{ date: '2027-01-10', asleep: 450, core: 255, deep: 75, rem: 120, awake: 12, start: '23:40', end: '07:22' }];
+  assert.deepEqual(await readSleep(), stored);
+  const cut = { ...night, totalSleep: 7.2, sleepStart: '2027-01-10 00:00:00 +0400' };
+  assert.equal((await upload({ data: { metrics: [sleepMetric(cut)] } })).json().processed, 0);
+  assert.deepEqual(await readSleep(), stored);
+  const segment = { startDate: '2027-01-10 00:00:00 +0400', value: 'Core', qty: 1 };
+  assert.equal((await upload({ data: { metrics: [sleepMetric(segment)] } })).statusCode, 400);
+  assert.equal((await upload({ data: { metrics: [stepMetric, sleepMetric(segment)] } })).json().processed, 1);
   assert.equal((await app.inject({ method: 'DELETE', url: settings, headers })).statusCode, 204);
   assert.equal((await upload(exportBody)).statusCode, 401);
   assert.equal((await read()).steps, 9100);

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { day } from '../../packages/domain/calendar.js';
 import { activeGoalOn } from '../../packages/domain/goals.js';
 import { pool, transaction } from './db.js';
+import { saveSleep, sleepMetric } from './sleep.js';
 
 export const healthEndpoint = '/integrations/apple-health/steps';
 const idParams = z.object({ id: z.uuid() });
@@ -12,10 +13,14 @@ const stepCount = z.number().int().min(0).max(2_147_483_647);
 // Apple Health splits overlapping watch and phone samples, so a daily total can be fractional.
 const exportedCount = z.number().min(0).max(2_147_483_647).transform(Math.round);
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
-const metricInput = z.object({ data: z.object({ metrics: z.array(z.object({
+const stepMetric = z.object({
   name: z.literal('step_count'), units: z.literal('count'),
   data: z.array(z.object({ qty: exportedCount, date: z.string().regex(/^\d{4}-\d{2}-\d{2} 00:00:00 [+-]\d{4}$/) })).max(366),
-}).strict()).length(1) }).strict() }).strict();
+}).strict();
+const exportInput = z.object({ data: z.object({
+  metrics: z.array(z.looseObject({ name: z.enum(['step_count', 'sleep_analysis']) })).min(1).max(2)
+    .refine(items => new Set(items.map(item => item.name)).size === items.length),
+}).strict() }).strict();
 const directInput = z.object({ days: z.array(z.object({
   date: day, steps: stepCount, measuredAt: z.iso.datetime({ offset: true }),
 }).strict()).min(1).max(366) }).strict();
@@ -48,21 +53,29 @@ export async function registerHealthManagement(app: FastifyInstance) {
 }
 
 export async function registerHealthIngest(app: FastifyInstance) {
-  app.post(healthEndpoint, { bodyLimit: 65_536 }, async (request, reply) => {
+  app.post(healthEndpoint, { bodyLimit: 262_144 }, async (request, reply) => {
     const received = Temporal.Now.instant();
     const token = /^Bearer ([\w-]{43})$/.exec(request.headers.authorization ?? '')?.[1];
     if (!token) return reply.code(401).send({ message: 'Нужен ключ Apple Health.' });
     const direct = directInput.safeParse(request.body);
-    const exportData = metricInput.safeParse(request.body);
-    const rows = direct.success ? direct.data.days : exportData.success
-      ? exportData.data.data.metrics[0].data.map(item => ({
-        date: item.date.slice(0, 10), steps: item.qty, measuredAt: received.toString(),
-      })) : null;
-    if (!rows) {
+    const exportData = exportInput.safeParse(request.body);
+    const metric = (name: string) => exportData.data?.data.metrics.find(item => item.name === name);
+    const [exportedSteps, exportedSleep] = [metric('step_count'), metric('sleep_analysis')];
+    const steps = exportedSteps && stepMetric.safeParse(exportedSteps);
+    const sleep = exportedSleep && sleepMetric.safeParse(exportedSleep);
+    const errors = direct.success ? [] : [exportData.error, steps?.error, sleep?.error].filter(error => !!error);
+    if (errors.length) {
       // Only the place of the mismatch is logged, never the health data itself.
-      request.log.warn({ issues: exportData.error?.issues.map(({ path, code }) => ({ path: path.join('.'), code })).slice(0, 5) }, 'Apple Health export rejected');
-      return reply.code(400).send({ message: 'Не удалось прочитать выгрузку. Нужны только шаги, с итогом по дням.' });
+      request.log.warn({ issues: errors.flatMap(error => error.issues.map(({ path, code }) => ({ path: path.join('.'), code }))).slice(0, 5) },
+        'Apple Health export rejected');
     }
+    // An unreadable night must not hold back the steps from the same export, and the other way round.
+    if (!direct.success && !steps?.success && !sleep?.success) {
+      return reply.code(400).send({ message: 'Не удалось прочитать выгрузку. Нужны шаги и сон с итогом по дням.' });
+    }
+    const rows = direct.success ? direct.data.days : (steps?.data?.data ?? []).map(item => ({
+      date: item.date.slice(0, 10), steps: item.qty, measuredAt: received.toString(),
+    }));
     if (rows.some(row => !day.safeParse(row.date).success ||
         Temporal.Instant.compare(row.measuredAt, received.add({ minutes: 5 })) > 0)) {
       return reply.code(400).send({ message: 'В выгрузке есть неверная дата.' });
@@ -81,8 +94,9 @@ export async function registerHealthIngest(app: FastifyInstance) {
       const { rowCount: authorized } = await client.query(
         'SELECT 1 FROM planner_goal_health_link WHERE goal_id=$1 AND digest=$2 FOR UPDATE', [link.id, digest(token)]);
       if (!authorized) return null;
+      const nights = sleep?.success ? await saveSleep(client, sleep.data, received) : 0;
       const applicable = rows.filter(row => activeGoalOn(link, row.date));
-      if (!applicable.length) return 0;
+      if (!applicable.length) return nights;
       const { rowCount } = await client.query(`
         INSERT INTO planner_goal_health_step(goal_id, recorded_on, steps, measured_at)
         SELECT $1, days.recorded_on, days.steps, days.measured_at
@@ -92,7 +106,7 @@ export async function registerHealthIngest(app: FastifyInstance) {
       `, [link.id, applicable.map(row => row.date), applicable.map(row => row.steps), applicable.map(row => row.measuredAt)]);
       await client.query('UPDATE planner_goal_health_link SET last_sync=greatest(last_sync,$2::timestamptz) WHERE goal_id=$1',
         [link.id, received.toString()]);
-      return rowCount ?? 0;
+      return nights + (rowCount ?? 0);
     });
     if (processed === null) return reply.code(401).send({ message: 'Ключ Apple Health недействителен.' });
     return { processed };

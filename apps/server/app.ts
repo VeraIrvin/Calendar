@@ -19,6 +19,7 @@ import { telegramOwnerRequest } from './telegram-auth.js';
 import { readCycle, registerCycle } from './cycle.js';
 import { picoocEndpoint, registerPicoocIngest, registerWeight } from './weight.js';
 import { healthEndpoint, registerHealthIngest } from './health-steps.js';
+import { registerSleep } from './sleep.js';
 import { registerFinance } from './finance.js';
 import { registerCalendarSettings, withCalendarMarkers } from './calendar-settings.js';
 
@@ -201,6 +202,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
       await registerEmotions(calendar);
       await registerCycle(calendar, currentDay);
       await registerWeight(calendar, now);
+      await registerSleep(calendar, currentDay);
       await registerGoals(calendar, currentDay);
       await registerFinance(calendar, currentDay);
     });

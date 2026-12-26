@@ -56,6 +56,7 @@ export function HealthSyncDialog({ goal, close, changed, unauthorized }: {
         <p>{goal.health?.lastSync ? 'Последний импорт: ' +
           new Date(goal.health.lastSync).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }) + ' МСК' : 'Ждём первую выгрузку с iPhone.'}</p> :
         <p>Для автоимпорта подключи шаги на iPhone через Health Auto Export.</p>}
+      {connected && <p>Чтобы передавать и сон, добавь в эту же автоматизацию метрику Sleep Analysis. Summarize Data должно быть включено, Time Grouping: Day.</p>}
       {confirm ? <div className="form-options">
         <button type="button" className="secondary" disabled={busy} onClick={() => setConfirm(undefined)}>Отмена</button>
         <button type="button" className="primary" disabled={busy}
