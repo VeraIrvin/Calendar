@@ -105,9 +105,10 @@ async function command(client: PoolClient, update: number) {
   return rows[0];
 }
 
+/** Things to do on the day. Periods such as a vacation are the background of the day, so they are not listed. */
 export async function agendaLines(date: string) {
   const entries = await withCalendarMarkers(await calendarEntries(date, date), date, date);
-  const listed = entries.filter(entry => visibleEnd(entry) >= date).sort((a, b) =>
+  const listed = entries.filter(entry => entry.kind !== 'period' && visibleEnd(entry) >= date).sort((a, b) =>
     (a.startTime ?? '').localeCompare(b.startTime ?? '') || a.title.localeCompare(b.title, 'ru'));
   const lines = listed.slice(0, 20).map(item => {
     const emoji = item.title ? item.series?.emoji ?? item.emoji : null;

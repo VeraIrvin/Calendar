@@ -1077,12 +1077,14 @@ test('a rephrased event title is kept and an invented one is not', () => {
 test('Telegram morning digest goes out once from 9:00 Moscow time and retries after a failed send', async t => {
   assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
   await migrate();
-  const id = randomUUID();
+  const id = randomUUID(), vacation = randomUUID();
   const clear = () => pool.query("DELETE FROM planner_telegram_digest WHERE day IN ('2092-07-10','2092-07-11')");
   await clear();
-  t.after(async () => { await clear(); await pool.query('DELETE FROM planner_event WHERE id=$1', [id]); });
+  t.after(async () => { await clear(); await pool.query('DELETE FROM planner_event WHERE id=ANY($1::uuid[])', [[id, vacation]]); });
   await pool.query(`INSERT INTO planner_event(id,title,kind,starts_on,ends_on,starts_at,ends_at,color,emoji,notes)
     VALUES ($1,'Банк','timed','2092-07-10','2092-07-10','2092-07-10T11:00:00Z','2092-07-10T12:00:00Z','violet','🏦','')`, [id]);
+  await pool.query(`INSERT INTO planner_event(id,title,kind,starts_on,ends_on,color,emoji,notes)
+    VALUES ($1,'Отпуск','period','2092-07-01','2092-07-20','green','🏝️','')`, [vacation]);
   const texts: string[] = [];
   const send = async (answer: { text: string }) => { texts.push(answer.text); };
   const at = (value: string) => Temporal.Instant.from(value);
@@ -1094,6 +1096,7 @@ test('Telegram morning digest goes out once from 9:00 Moscow time and retries af
   await sendDueDigests(send, at('2092-07-11T09:00:00Z'));
   assert.equal(texts.length, 1);
   assert.match(texts[0], /Доброе утро! Сегодня .*10 июля[^]*🏦 Банк · 14:00–15:00/);
+  assert.doesNotMatch(texts[0], /Отпуск/);
 });
 
 test('cycle status names the day and phase and never treats a late period as PMS', () => {
