@@ -148,9 +148,12 @@ export function monthSummary(data: Finance, value: string) {
   const income = total([...salary, ...incomes].map(item => item.amount));
   const expected = total([...rows.map(row => row.expected), otherSpent]);
   const covered = total(rows.map(row => row.covered));
-  const savings = past ? saving.saved : Math.max(saving.target, saving.saved);
+  // The loan is already in expenses. Only budget the rest of the savings goal.
+  const loan = total(rows.filter(row => row.item.title.trim().toLowerCase() === 'кредит').map(row => row.expected));
+  const loanInTarget = Math.min(loan, saving.target);
+  const savings = past ? saving.saved : Math.max(round(saving.target - loanInTarget), saving.saved);
   return {
-    past, rows, other, otherSpent, salary, incomes, income, saving, savings, expected, covered,
+    past, rows, other, otherSpent, salary, incomes, income, saving, savings, loanInTarget, expected, covered,
     cut: total(salary.map(item => item.cut)),
     plan: total(rows.map(row => row.plan)),
     uncertain: total(rows.filter(row => row.item.uncertain).map(row => row.expected)),

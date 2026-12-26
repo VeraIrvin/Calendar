@@ -115,7 +115,7 @@ export function FinancePage({ signedOut }: { signedOut: () => void }) {
 }
 
 function Overview({ summary, month, editIncome }: { summary: MonthSummary; month: string; editIncome: () => void }) {
-  const { past, income, expected, plan, spent, savings, saving, left, uncertain, covered, cut } = summary;
+  const { past, income, expected, plan, spent, savings, saving, loanInTarget, left, uncertain, covered, cut } = summary;
   const short = left < 0;
   const room = income - expected + covered;
   return <section className="money-card finance-overview" aria-label="Итоги месяца">
@@ -136,7 +136,8 @@ function Overview({ summary, month, editIncome }: { summary: MonthSummary; month
         {covered > 0 && <small>из них отложено раньше {rubles(covered)}</small>}
       </div>
       <div>
-        <dt>Сбережения</dt><dd>{rubles(savings)}</dd>
+        <dt>{loanInTarget > 0 ? 'Сбережения без кредита' : 'Сбережения'}</dt><dd>{rubles(savings)}</dd>
+        {loanInTarget > 0 && <small>Из цели {rubles(saving.target)} на кредит приходится {rubles(loanInTarget)}. Он учтён в расходах.</small>}
         <small>{!past && saving.target > 0 && saving.saved > 0 ? `уже отложено ${rubles(saving.saved)} · ` : ''}<a href="/tracker">{saving.target ? 'Цель в трекере' : 'Поставить цель'}</a></small>
       </div>
     </dl>

@@ -1290,6 +1290,23 @@ const expense = (fields: Partial<Expense>): Expense => ({
   everyMonths: null, startsOn: null, remind: true, createdOn: '2026-12-01', deletedOn: null, version: 1, ...fields,
 });
 
+test('finance counts the loan toward the monthly savings goal only once', () => {
+  const loan = expense({ title: 'Кредит', dueDay: 6, split: [{ day: 5, amount: 300.97 }] });
+  const month = '2027-01';
+  const data: Finance = {
+    today: '2027-01-01', paydays: [5], salary: [{ day: 5, amount: 1200 }], monthSalary: [],
+    expenses: [loan], incomes: [], plans: [], payments: [], reserves: [], savings: [{ month, target: 1000, saved: 0 }],
+  };
+  const plan = monthSummary(data, month);
+  assert.deepEqual([plan.expected, plan.savings, plan.left], [300.97, 699.03, 200]);
+  assert.equal(monthSummary({ ...data, savings: [] }, month).left, 899.03);
+  data.payments.push({ id: randomUUID(), expenseId: loan.id, title: null, date: '2027-01-06', amount: 350 });
+  assert.equal(monthSummary(data, month).savings, 650);
+  data.savings[0].saved = 700;
+  assert.equal(monthSummary(data, month).left, 150);
+  assert.equal(monthSummary({ ...data, today: '2027-02-01' }, month).left, 150);
+});
+
 test('finance plans combine regular, rare and single payments with two salaries', () => {
   const credit = expense({ dueDay: 31, split: [{ day: 5, amount: 60000 }, { day: 20, amount: 15000 }] });
   const food = expense({ kind: 'limit', split: [{ day: 20, amount: 30000 }] });
