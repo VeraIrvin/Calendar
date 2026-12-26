@@ -1,13 +1,12 @@
 .health-block { margin-top: 20px; margin-bottom: 20px; color: #2b2c4d; }
-.health-block > h2 { font: 650 clamp(20px, 2.4vw, 29px)/1.08 var(--tracker-display-font); letter-spacing: -.025em; }
-.health-block .money-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; }
+.health-block .money-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 0; }
 .health-block .money-cards[data-uneven=true] { align-items: start; }
 .health-card { display: flex; flex-direction: column; gap: 13px; }
 .health-sleep { --bar: #6f78d6; --bar-strong: #38398c; --tint: #e8e9fa; --icon: #5159b8; --panel: linear-gradient(180deg, #f5f5fe, #e2e5f9); }
 .health-pulse { --bar: #f3a9b5; --bar-strong: #c92f50; --tint: #fde7eb; --icon: #cc3a59; --panel: linear-gradient(180deg, #fff6f7, #fbe0e5); }
 .health-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .health-heading .segments { margin-left: auto; }
-.health-heading h3 { margin: 0; font: 600 clamp(19px, 2vw, 25px)/1.08 var(--tracker-display-font); letter-spacing: -.025em; }
+.health-heading h2 { margin: 0; font: 600 clamp(19px, 2vw, 25px)/1.08 var(--tracker-display-font); letter-spacing: -.025em; }
 .health-heading p, .health-summary { color: #66677f; font-size: 13px; }
 .health-heading p { margin-top: 3px; }
 .health-icon { display: grid; place-items: center; flex: none; width: 39px; height: 39px; color: var(--icon); background: var(--tint); border-radius: 12px; }

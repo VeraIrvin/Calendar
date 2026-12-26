@@ -65,7 +65,7 @@ function Card({ kind, title, note, icon, panel, summary, chart, open, toggle, pe
     <header className="health-heading">
       {chart ? <button type="button" className="health-icon" aria-label={`${action}: ${title}`} title={action}
         aria-expanded={open} onClick={toggle}>{icon}</button> : <span className="health-icon">{icon}</span>}
-      <div><h3>{title}</h3><p>{note}</p></div>
+      <div><h2>{title}</h2><p>{note}</p></div>
       {open && chart && <div className="segments" role="group" aria-label={`Период графика: ${title}`}>
         {periods.map(item => <button key={item.id} type="button" aria-pressed={item.id === period}
           onClick={() => choose(item.id)}>{item.label}</button>)}
@@ -169,8 +169,7 @@ export function HealthBlock({ current, unauthorized }: { current: Temporal.Plain
     };
   }, [currentKey, unauthorized]);
 
-  return <section className="money-block health-block" aria-labelledby="health-heading">
-    <h2 id="health-heading">Здоровье</h2>
+  return <section className="money-block health-block" aria-label="Здоровье">
     {error && <p className="error" role="alert">{error}</p>}
     {health ? <div className="money-cards" data-uneven={sleepOpen !== pulseOpen}>
       <SleepCard nights={health.nights} current={current} open={sleepOpen} toggle={() => setSleepOpen(value => !value)} />
