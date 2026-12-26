@@ -142,9 +142,9 @@ export function Tracker({ signedOut }: { signedOut: () => void }) {
         goToCurrentYear={() => selectYear(current.year)} />
       <StepsBlock key={'steps-' + start.toString()} start={start} current={current} revision={revision} unauthorized={signedOut}
         goToCurrentYear={() => selectYear(current.year)} />
-      <HealthBlock current={current} unauthorized={signedOut} />
       <EmotionsBlock key={start.year} initialYear={start.year} current={current} unauthorized={signedOut} />
       <WeightBlock key={'weight-' + start.year} initialYear={start.year} current={current} unauthorized={signedOut} />
+      <HealthBlock current={current} unauthorized={signedOut} />
       <CycleBlock key={'cycle-' + start.year} initialYear={start.year} current={current} unauthorized={signedOut} />
       {manager && <GoalManager initialDate={(start.year === current.year ? current : start).toString()}
         close={() => setManager(false)} unauthorized={signedOut} changed={() => setRevision(value => value + 1)} />}
