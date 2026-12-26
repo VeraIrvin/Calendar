@@ -15,6 +15,7 @@ type Period = (typeof periods)[number]['id'];
 type Health = { nights: SleepNight[]; pulse: PulseDay[] };
 type Slot = { key: string; label: string; title: string };
 type Bar = Slot & { low: number; high: number; mark?: number | null; value: string };
+type Toggle = { open: boolean; toggle: () => void };
 type Scale = { min: number; max: number; step: number; unit: string };
 
 const text = (date: Temporal.PlainDate, options: Intl.DateTimeFormatOptions) => date.toLocaleString('ru-RU', options);
@@ -55,20 +56,22 @@ function Chart({ bars, scale: { min, max, step, unit } }: { bars: Bar[]; scale: 
   </div>;
 }
 
-function Card({ kind, title, note, icon, panel, summary, chart }: {
+function Card({ kind, title, note, icon, panel, summary, chart, open, toggle }: Toggle & {
   kind: string; title: string; note: string; icon: ReactNode; panel: ReactNode; summary: string; chart: ReactNode;
 }) {
+  const action = open ? 'Скрыть график' : 'Показать график';
   return <section className={'money-card health-card health-' + kind} aria-label={title}>
     <header className="health-heading">
-      <span className="health-icon">{icon}</span>
+      {chart ? <button type="button" className="health-icon" aria-label={`${action}: ${title}`} title={action}
+        aria-expanded={open} onClick={toggle}>{icon}</button> : <span className="health-icon">{icon}</span>}
       <div><h3>{title}</h3><p>{note}</p></div>
     </header>
     <div className="health-panel">{panel}</div>
-    {chart && <><p className="health-summary">{summary}</p>{chart}</>}
+    {open && chart && <><p className="health-summary">{summary}</p>{chart}</>}
   </section>;
 }
 
-function SleepCard({ nights, period, current }: { nights: SleepNight[]; period: Period; current: Temporal.PlainDate }) {
+function SleepCard({ nights, period, current, ...toggle }: Toggle & { nights: SleepNight[]; period: Period; current: Temporal.PlainDate }) {
   const last = nights.at(-1);
   const known = last ? phases.filter(phase => last[phase.key] > 0) : [];
   const bars = slots(period, current).map((slot): Bar => {
@@ -77,7 +80,7 @@ function SleepCard({ nights, period, current }: { nights: SleepNight[]; period: 
   });
   const first = slots(period, current)[0].key;
   const mean = average(nights.filter(night => night.date >= first).map(night => night.asleep));
-  return <Card kind="sleep" title="Сон" icon={<MoonStar size={20} aria-hidden="true" />}
+  return <Card {...toggle} kind="sleep" title="Сон" icon={<MoonStar size={20} aria-hidden="true" />}
     note={!last || last.date === current.toString() ? 'Сегодня ночью' : 'Ночь на ' + dayLabel(last.date)}
     panel={last ? <>
       <strong>{duration(last.asleep)}</strong>
@@ -95,7 +98,7 @@ function SleepCard({ nights, period, current }: { nights: SleepNight[]; period: 
     chart={last && <Chart bars={bars} scale={{ min: 0, max: Math.max(8, Math.ceil(Math.max(...bars.map(bar => bar.high)) / 2) * 2), step: 4, unit: ' ч' }} />} />;
 }
 
-function PulseCard({ pulse, period, current }: { pulse: PulseDay[]; period: Period; current: Temporal.PlainDate }) {
+function PulseCard({ pulse, period, current, ...toggle }: Toggle & { pulse: PulseDay[]; period: Period; current: Temporal.PlainDate }) {
   // The resting pulse of today appears only after some hours, until then the previous one is shown.
   const last = pulse.findLast(day => day.resting !== null) ?? pulse.at(-1);
   const bars = slots(period, current).map((slot): Bar => {
@@ -109,7 +112,7 @@ function PulseCard({ pulse, period, current }: { pulse: PulseDay[]; period: Peri
   const shown = bars.flatMap(bar => [...(bar.high ? [bar.low, bar.high] : []), ...(bar.mark ? [bar.mark] : [])]);
   const min = shown.length ? Math.floor(Math.min(...shown) / 20) * 20 : 40;
   const max = shown.length ? Math.max(min + 40, Math.ceil(Math.max(...shown) / 20) * 20) : 120;
-  return <Card kind="pulse" title="Пульс" icon={<HeartPulse size={20} aria-hidden="true" />}
+  return <Card {...toggle} kind="pulse" title="Пульс" icon={<HeartPulse size={20} aria-hidden="true" />}
     note={!last || last.date === current.toString() ? 'Сегодня' : dayLabel(last.date)}
     panel={last ? <>
       <strong>{last.resting ?? last.average}<small> уд/мин</small></strong>
@@ -127,6 +130,8 @@ function PulseCard({ pulse, period, current }: { pulse: PulseDay[]; period: Peri
 export function HealthBlock({ current, unauthorized }: { current: Temporal.PlainDate; unauthorized: () => void }) {
   const [health, setHealth] = useState<Health>();
   const [period, setPeriod] = useState<Period>('week');
+  const [sleepOpen, setSleepOpen] = useState(false);
+  const [pulseOpen, setPulseOpen] = useState(false);
   const [error, setError] = useState('');
   const currentKey = current.toString();
 
@@ -161,15 +166,15 @@ export function HealthBlock({ current, unauthorized }: { current: Temporal.Plain
   return <section className="money-block health-block" aria-labelledby="health-heading">
     <header className="health-title">
       <h2 id="health-heading">Здоровье</h2>
-      <div className="segments" role="group" aria-label="Период графиков здоровья">
+      {(sleepOpen || pulseOpen) && <div className="segments" role="group" aria-label="Период графиков здоровья">
         {periods.map(item => <button key={item.id} type="button" aria-pressed={item.id === period}
           onClick={() => setPeriod(item.id)}>{item.label}</button>)}
-      </div>
+      </div>}
     </header>
     {error && <p className="error" role="alert">{error}</p>}
-    {health ? <div className="money-cards">
-      <SleepCard nights={health.nights} period={period} current={current} />
-      <PulseCard pulse={health.pulse} period={period} current={current} />
+    {health ? <div className="money-cards" data-uneven={sleepOpen !== pulseOpen}>
+      <SleepCard nights={health.nights} period={period} current={current} open={sleepOpen} toggle={() => setSleepOpen(value => !value)} />
+      <PulseCard pulse={health.pulse} period={period} current={current} open={pulseOpen} toggle={() => setPulseOpen(value => !value)} />
     </div> : !error && <p role="status">Загружаем здоровье…</p>}
   </section>;
 }

@@ -1,7 +1,8 @@
 .health-block { margin-top: 20px; margin-bottom: 20px; color: #2b2c4d; }
-.health-title { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.health-title { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; min-height: 36px; }
 .health-title h2 { font: 650 clamp(20px, 2.4vw, 29px)/1.08 var(--tracker-display-font); letter-spacing: -.025em; }
 .health-block .money-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; }
+.health-block .money-cards[data-uneven=true] { align-items: start; }
 .health-card { display: flex; flex-direction: column; gap: 13px; }
 .health-sleep { --bar: #6f78d6; --bar-strong: #38398c; --tint: #e8e9fa; --icon: #5159b8; --panel: linear-gradient(180deg, #f5f5fe, #e2e5f9); }
 .health-pulse { --bar: #f3a9b5; --bar-strong: #c92f50; --tint: #fde7eb; --icon: #cc3a59; --panel: linear-gradient(180deg, #fff6f7, #fbe0e5); }
@@ -10,8 +11,12 @@
 .health-heading p, .health-summary { color: #66677f; font-size: 13px; }
 .health-heading p { margin-top: 3px; }
 .health-icon { display: grid; place-items: center; flex: none; width: 39px; height: 39px; color: var(--icon); background: var(--tint); border-radius: 12px; }
+button.health-icon { position: relative; padding: 0; border: 0; cursor: pointer; transition: background .15s, color .15s; }
+button.health-icon::after { content: ''; position: absolute; inset: -5px; }
+button.health-icon:hover { color: var(--icon); background: color-mix(in srgb, var(--icon) 24%, white); }
+button.health-icon[aria-expanded=true] { color: #fff; background: var(--icon); }
 .health-panel {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 200px;
+  display: flex; flex: 1 0 auto; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 200px;
   padding: 18px; border-radius: 18px; background: var(--panel); text-align: center;
 }
 .health-panel > strong { font-size: clamp(28px, 4vw, 40px); line-height: 1.1; letter-spacing: -.02em; }
