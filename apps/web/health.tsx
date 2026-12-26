@@ -67,7 +67,7 @@ function Card({ kind, title, note, icon, panel, summary, chart, open, toggle }: 
       <div><h3>{title}</h3><p>{note}</p></div>
     </header>
     <div className="health-panel">{panel}</div>
-    {open && chart && <><p className="health-summary">{summary}</p>{chart}</>}
+    {open && chart && <>{summary && <p className="health-summary">{summary}</p>}{chart}</>}
   </section>;
 }
 
@@ -123,7 +123,7 @@ function PulseCard({ pulse, period, current, ...toggle }: Toggle & { pulse: Puls
         <div><dt>Максимум</dt><dd>{last.high}</dd></div>
       </dl>}
     </> : <p>Здесь появится пульс после выгрузки из Apple Health.</p>}
-    summary={mean === null ? 'Полоса — от минимума до максимума' : `В покое в среднем ${mean}. Полоса — от минимума до максимума, точка — в покое`}
+    summary={mean === null ? '' : `В покое в среднем ${mean}`}
     chart={last && <Chart bars={bars} scale={{ min, max, step: max - min > 100 ? 40 : 20, unit: '' }} />} />;
 }
 
