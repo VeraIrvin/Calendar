@@ -1124,6 +1124,23 @@ test('Telegram morning digest goes out once from 9:00 Moscow time and retries af
   assert.doesNotMatch(texts[0], /Отпуск/);
 });
 
+test('Telegram sends one picture of evening care jars from 20:00 Moscow time, following the four-day cycle', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const days = ['2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31'];
+  const clear = () => pool.query("DELETE FROM planner_telegram_digest WHERE kind='care' AND day = ANY($1::date[])", [days]);
+  await clear();
+  t.after(clear);
+  const photos: string[] = [];
+  const send = async (answer: { photo?: string }) => { if (answer.photo) photos.push(answer.photo); };
+  const at = (day: string, time: string) => Temporal.Instant.from(`${day}T${time}:00+03:00`);
+  await sendDueDigests(send, at(days[0], '19:59'));
+  assert.equal(photos.length, 0);
+  await assert.rejects(sendDueDigests(async () => { throw new Error('offline'); }, at(days[0], '20:00')));
+  for (const day of days) for (const time of ['20:01', '20:02']) await sendDueDigests(send, at(day, time));
+  assert.deepEqual(photos, [2, 3, 0, 1, 2].map((n, i) => `https://verairvin.com/cosmetics/evening-${n}.png?date=${days[i]}`));
+});
+
 test('cycle status names the day and phase and never treats a late period as PMS', () => {
   const start = Temporal.PlainDate.from('2026-08-01');
   const marks = [0, 28, 56, 84].flatMap(offset => [0, 1, 2, 3, 4].map(day => start.add({ days: offset + day }).toString()));

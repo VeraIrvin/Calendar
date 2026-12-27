@@ -140,6 +140,7 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
   }
 
   function send(result: Answer) {
+    if (result.photo) return telegram('sendPhoto', { chat_id: chat, photo: result.photo, protect_content: true });
     return telegram('sendMessage', {
       chat_id: chat, text: result.text, protect_content: true,
       ...(result.buttons || result.keyboard ? { reply_markup: { inline_keyboard: result.keyboard ?? [result.buttons] } } : {}),
