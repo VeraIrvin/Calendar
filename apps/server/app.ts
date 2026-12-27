@@ -20,7 +20,6 @@ import { readCycle, registerCycle } from './cycle.js';
 import { picoocEndpoint, registerPicoocIngest, registerWeight } from './weight.js';
 import { healthEndpoint, registerHealthIngest } from './health-steps.js';
 import { registerHealthDays } from './health-days.js';
-import { registerFinance } from './finance.js';
 import { registerCalendarSettings, withCalendarMarkers } from './calendar-settings.js';
 
 const prefix = '/calendar/api/v1';
@@ -204,7 +203,6 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
       await registerWeight(calendar, now);
       await registerHealthDays(calendar, currentDay);
       await registerGoals(calendar, currentDay);
-      await registerFinance(calendar, currentDay);
     });
   }, { prefix });
 
