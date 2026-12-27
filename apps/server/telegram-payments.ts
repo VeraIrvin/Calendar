@@ -10,11 +10,6 @@ const rubles = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 const name = (item: Expense) => (item.emoji ? item.emoji + ' ' : '') + item.title;
 export const paymentButton = /^paid:(\d{4}-\d{2}-\d{2}):([a-f0-9-]{36})$/;
 
-function financeRow(): Button[][] {
-  const origin = process.env.PLANNER_ORIGIN;
-  return origin?.startsWith('https://') ? [[{ text: 'Открыть финансы', url: origin + '/finance' }]] : [];
-}
-
 /** On a payday, what this salary has to cover. */
 async function salaryLines(date: Temporal.PlainDate) {
   const data = await readFinance(date);
@@ -41,7 +36,7 @@ export async function paymentReminders(date: Temporal.PlainDate): Promise<Answer
       if (amount) keyboard.push([{ text: `Оплачено: ${name(item)}`, callback_data: `paid:${value}:${item.id}` }]);
     }
   }
-  return lines.length ? { text: lines.join('\n'), keyboard: [...keyboard, ...financeRow()] } : null;
+  return lines.length ? { text: lines.join('\n'), keyboard } : null;
 }
 
 /** Records the planned amount once and returns the remaining buttons, or null when the button is stale. */
@@ -69,5 +64,5 @@ export async function confirmPayment(data: string, shown: string[]): Promise<But
     const paid = state.payments.some(payment => payment.expenseId === other && monthOf(payment.date) === monthOf(date));
     return [[{ text: (paid ? '✅ ' : 'Оплачено: ') + name(expense), callback_data: value }]];
   });
-  return [...rows, ...financeRow()];
+  return rows;
 }

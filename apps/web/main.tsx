@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ChevronDown, ChevronLeft, ChevronRight, Mountain, Pencil, Plus, WalletCards, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Mountain, Pencil, Plus, X } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
 import { eventLabel, today } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
@@ -15,7 +15,6 @@ import { MonthPicker } from './month-picker.js';
 import { Brand, cap, LogoutButton, monthLabel, MoscowClock } from './calendar-header.js';
 import { Dialog } from './dialog.js';
 import { Tracker } from './goals.js';
-import { FinancePage } from './finance.js';
 import { Schedule } from './schedule.js';
 import './style.css';
 
@@ -187,7 +186,6 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
           <Plus size={17} aria-hidden="true" /><span>Новое событие</span>
         </button>
         <a className="icon section-link" href="/tracker" aria-label="Трекер целей" title="Трекер целей"><Mountain size={17} /></a>
-        <a className="icon section-link" href="/finance" aria-label="Финансы" title="Финансы"><WalletCards size={17} /></a>
         <SettingsButton unauthorized={signedOut} calendarChanged={() => setRevision(value => value + 1)} />
         <LogoutButton signedOut={signedOut} onError={setError} />
       </div>
@@ -278,7 +276,6 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
 const sections = {
   calendar: { brand: 'Calendar', name: 'Календарь', opening: 'Открываем календарь…', page: Calendar },
   tracker: { brand: 'Tracker', name: 'Трекер', opening: 'Открываем трекер…', page: Tracker },
-  finance: { brand: 'Finance', name: 'Раздел финансов', opening: 'Открываем финансы…', page: FinancePage },
 } as const;
 
 function App({ section }: { section: keyof typeof sections }) {
@@ -306,6 +303,6 @@ function App({ section }: { section: keyof typeof sections }) {
 
 const guest = /^\/schedule\/?$/.test(window.location.pathname);
 const { pathname } = window.location;
-const section = /^\/tracker\/?$/.test(pathname) ? 'tracker' : /^\/finance\/?$/.test(pathname) ? 'finance' : 'calendar';
+const section = /^\/tracker\/?$/.test(pathname) ? 'tracker' : 'calendar';
 document.title = guest ? document.title : sections[section].brand;
 createRoot(document.getElementById('root')!).render(<StrictMode>{guest ? <Schedule /> : <App section={section} />}</StrictMode>);

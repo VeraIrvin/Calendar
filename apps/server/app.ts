@@ -214,9 +214,6 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
     app.get('/calendar/', (_request, reply) => reply.header('Cache-Control', 'no-cache').sendFile('index.html'));
     app.get('/calendar/emotions', (_request, reply) =>
       reply.header('Cache-Control', 'no-cache').header('X-Robots-Tag', 'noindex').sendFile('emotions.html'));
-    app.get('/finance/', (_request, reply) => reply.redirect('/finance'));
-    app.get('/finance', (_request, reply) =>
-      reply.header('Cache-Control', 'no-cache').header('X-Robots-Tag', 'noindex').sendFile('index.html'));
     app.get('/tracker/', (_request, reply) => reply.redirect('/tracker'));
     app.get('/tracker', (_request, reply) =>
       reply.header('Cache-Control', 'no-cache').header('X-Robots-Tag', 'noindex').sendFile('index.html'));
