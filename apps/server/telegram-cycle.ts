@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { Temporal } from '@js-temporal/polyfill';
 import { cycleStatus } from '../../packages/domain/cycle.js';
 import type { CycleStatus } from '../../packages/domain/cycle.js';
+import { cycleAdvice } from './cycle-advice.js';
 import { calendarWrite, pool } from './db.js';
 import type { Answer } from './telegram-calendar.js';
 
@@ -167,13 +168,13 @@ export function cycleMessage(status: CycleStatus): string {
     const late = -status.daysToNext;
     const advice = late > 7 ? ' Если для тебя это необычно, можно сделать тест или спросить врача.' : '';
     return `${heading}\n\n🩸 ${late === 0 ? 'По прогнозу месячные начинаются сегодня.' : `Месячные ожидались ${days(late)} назад.`} ` +
-      `Сдвиг на несколько дней бывает из-за стресса, перелётов и недосыпа.${advice}\nЕсли уже начались, отметь их в трекере.`;
+      `Сдвиг на несколько дней бывает из-за стресса, перелётов и недосыпа.${advice}\nЕсли уже начались, отметь их в трекере.\n\n${cycleAdvice(status.phase, status.phaseDay)}`;
   }
   const { title, text } = symptoms[status.phase];
   const lead = status.phase !== 'pms' ? ''
     : status.phaseDay === 1 ? 'Вера, по прогнозу начался ПМС. Можешь начинать психовать на пустом месте.\n\n'
       : 'Напоминаю: это не люди ебнулись, это у тебя бушуют гормоны.\n\n';
-  return `${lead}${heading}\n\n${title}\n${text}\n\nСледующие месячные примерно ${longDate(status.next)}, через ${days(status.daysToNext)}.`;
+  return `${lead}${heading}\n\n${title}\n${text}\n\n${cycleAdvice(status.phase, status.phaseDay)}\n\nСледующие месячные примерно ${longDate(status.next)}, через ${days(status.daysToNext)}.`;
 }
 
 export async function readCycleStatus(date: PlainDate) {

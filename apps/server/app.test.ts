@@ -1153,6 +1153,13 @@ test('cycle status names the day and phase and never treats a late period as PMS
   assert.match(cycleMessage(on(23)), /бушуют гормоны/);
   assert.match(cycleMessage(on(29)), /начинаются сегодня/);
   assert.match(cycleMessage(on(31)), /ожидались 2 дня назад/);
+  for (let day = 1; day <= 40; day++) {
+    const message = cycleMessage(on(day));
+    assert.match(message, /🍽 Питание\n[^\n]{20,}\n\n🏋️ Тренировка\n[^\n]{20,}/);
+    assert.doesNotMatch(message, /undefined|NaN/);
+    assert.ok(message.length < 4096);
+  }
+  assert.notEqual(cycleMessage(on(23)).split('🍽')[1], cycleMessage(on(24)).split('🍽')[1]);
   assert.equal(cycleStatus([], last), null);
   assert.equal(cycleStatus(marks.slice(0, 5), start)?.phase, 'unknown');
 });
