@@ -12,6 +12,7 @@ import { toggleHabit, trackerQuestions } from './telegram-tracker.js';
 import { cycleStatus } from '../../packages/domain/cycle.js';
 import { groundedTitle } from './telegram-intent.js';
 import type { Draft } from './telegram-intent.js';
+import { isGlued, sameLetters, separateKnownWords } from './telegram-spaces.js';
 import { migrate, pool } from './db.js';
 import { asInstant, monthGrid } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
@@ -1273,6 +1274,24 @@ test('phrases about periods are understood locally', () => {
   for (const [text, expected] of cases) assert.equal(read(text), expected, text);
   assert.equal(read('за 20 декабря', 'unmark'), 'unmark 12-20');
   assert.equal(read('завтра в 12 стоматолог', 'unmark'), null);
+});
+
+test('cycle phrases without spaces from speech recognition are understood locally', () => {
+  const today = Temporal.PlainDate.from('2026-12-28');
+  for (const phrase of ['Какой у меня сегодня день цикла?', 'Месячные начались вчера.', 'Отметь месячные с 20 по 23 декабря', 'Сними месячные за сегодня',
+    'Когда следующие месячные?', 'У меня уже пмс?', 'Месячные закончились', 'Месячные начались два дня назад']) {
+    const glued = phrase.replaceAll(' ', '');
+    assert.ok(isGlued(glued), phrase);
+    assert.equal(separateKnownWords(glued), phrase);
+    assert.deepEqual(parseCycleText(separateKnownWords(glued), today), parseCycleText(phrase, today));
+  }
+  for (const other of ['Завтрав19лекцияизциклапроискусство', 'Чтоуменязавтра?', 'ДобавьстоматологавпятницувполдеНь']) {
+    assert.ok(isGlued(other));
+    assert.equal(parseCycleText(separateKnownWords(other), today), null);
+  }
+  for (const normal of ['что завтра?', 'йога', 'завтра в 19:00 достопримечательности']) assert.equal(isGlued(normal), false);
+  assert.ok(sameLetters('Что у меня завтра?', 'Чтоуменязавтра?'));
+  assert.equal(sameLetters('Что у меня сегодня?', 'Чтоуменязавтра?'), false);
 });
 
 test('Telegram marks and clears period days and undo touches only what changed', async t => {

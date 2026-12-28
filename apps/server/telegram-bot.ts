@@ -2,7 +2,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 import { zone } from '../../packages/domain/calendar.js';
-import { parseTelegramIntent, transcribeTelegramVoice } from './telegram-intent.js';
+import { parseTelegramIntent, restoreSpaces, transcribeTelegramVoice } from './telegram-intent.js';
+import { isGlued, separateKnownWords } from './telegram-spaces.js';
 import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
 import { executeCycleCommand, parseCycleText } from './telegram-cycle.js';
 import { sendDueDigests } from './telegram-digest.js';
@@ -103,13 +104,19 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
       } catch { return { text: 'Не удалось расшифровать голосовое. Попробуй ещё раз или напиши текстом.' }; }
     }
     if (!text) return { text: 'Пришли текст или короткое голосовое.' };
+    const sentOn = Temporal.Instant.fromEpochMilliseconds(message.date * 1000).toZonedDateTimeISO(zone).toPlainDate();
+    const pendingCycle = cycleQuestion && cycleQuestion.expires > Date.now() ? cycleQuestion.kind : undefined;
+    if (voice && isGlued(text)) {
+      // Phrases about the cycle are recognised here first, so only the other ones go to the language model.
+      const separated = separateKnownWords(text);
+      text = parseCycleText(separated, sentOn, pendingCycle) ? separated : await restoreSpaces(text, key);
+    }
     const url = emotionsUrl();
     if (url && /^\/?(?:эмоции|настроение|emotions)[.!?]?$/i.test(text)) {
       followUp = undefined;
       return { text: 'Открывай и отмечай.', keyboard: [[{ text: '💛 Отметить эмоции', web_app: { url } }]] };
     }
-    const sentOn = Temporal.Instant.fromEpochMilliseconds(message.date * 1000).toZonedDateTimeISO(zone).toPlainDate();
-    const cycle = parseCycleText(text, sentOn, cycleQuestion && cycleQuestion.expires > Date.now() ? cycleQuestion.kind : undefined);
+    const cycle = parseCycleText(text, sentOn, pendingCycle);
     cycleQuestion = undefined;
     if (cycle) {
       // Health details are parsed here and never reach the language model.
