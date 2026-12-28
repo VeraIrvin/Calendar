@@ -109,7 +109,7 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
     if (voice && isGlued(text)) {
       // Phrases about the cycle are recognised here first, so only the other ones go to the language model.
       const separated = separateKnownWords(text);
-      text = parseCycleText(separated, sentOn, pendingCycle) ? separated : await restoreSpaces(text, key);
+      text = parseCycleText(separated, sentOn, pendingCycle) ? separated : await restoreSpaces(text, key) ?? separated;
     }
     const url = emotionsUrl();
     if (url && /^\/?(?:эмоции|настроение|emotions)[.!?]?$/i.test(text)) {

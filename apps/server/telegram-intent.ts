@@ -101,8 +101,8 @@ export async function transcribeTelegramVoice(audio: Blob, key: string) {
   return z.object({ text: z.string().trim().min(1).max(1000) }).parse(await response.json()).text;
 }
 
-/** Asks for spaces only. Anything but the same characters in the same order is rejected, then the original text stays. */
-export async function restoreSpaces(text: string, key: string) {
+/** Asks for spaces only. Anything but the same characters in the same order is rejected. */
+export async function restoreSpaces(text: string, key: string): Promise<string | undefined> {
   try {
     const response = await fetch('https://api.deepseek.com/chat/completions', {
       method: 'POST',
@@ -117,9 +117,9 @@ export async function restoreSpaces(text: string, key: string) {
         ],
       }),
     });
-    if (!response.ok) return text;
+    if (!response.ok) return undefined;
     const completion = completionSchema.parse(await response.json());
     const restored = z.object({ text: z.string() }).parse(JSON.parse(completion.choices[0].message.content)).text.trim();
-    return sameLetters(restored, text) ? restored : text;
-  } catch { return text; }
+    return sameLetters(restored, text) ? restored : undefined;
+  } catch { return undefined; }
 }
