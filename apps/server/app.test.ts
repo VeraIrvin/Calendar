@@ -9,7 +9,7 @@ import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js
 import { sendDueDigests } from './telegram-digest.js';
 import { cycleMessage, executeCycleCommand, parseCycleText } from './telegram-cycle.js';
 import { toggleHabit, trackerQuestions } from './telegram-tracker.js';
-import { cycleStatus } from '../../packages/domain/cycle.js';
+import { cycleBands, cycleStatus } from '../../packages/domain/cycle.js';
 import { groundedTitle } from './telegram-intent.js';
 import { careAnswer } from './telegram-care.js';
 import type { Draft } from './telegram-intent.js';
@@ -884,6 +884,18 @@ test('cycle marks recalculate private calendar forecasts through the end of wind
   assert.equal(guest.statusCode, 200);
   assert.equal('cycle' in guest.json(), false);
   assert.equal(guest.body.includes('ovulationForecast'), false);
+});
+
+test('the calendar keeps the ovulation window of the current cycle whole while its days pass', () => {
+  const marks = ['2026-10-25', '2026-10-26', '2026-10-27', '2026-11-22', '2026-11-23', '2026-11-24', '2026-12-18', '2026-12-19', '2026-12-20'];
+  const windows = (today: string, history?: []) => cycleBands(marks, Temporal.PlainDate.from(today), history)
+    .filter(band => band.kind.startsWith('ovulation') && band.endDate >= '2026-12-18' && band.date < '2027-01-10');
+  const [whole] = windows('2026-12-21');
+  for (const today of ['2026-12-28', '2026-12-29', whole.endDate, '2027-01-05', '2027-01-16']) assert.deepEqual(windows(today), [whole]);
+  // The tracker still splits the same window into passed and coming days.
+  const split = windows('2026-12-29', []);
+  assert.deepEqual(split.map(band => band.kind), ['ovulationHistory', 'ovulationForecast']);
+  assert.deepEqual([split[0].date, split[0].endDate, split[1].date, split[1].endDate], [whole.date, '2026-12-28', '2026-12-29', whole.endDate]);
 });
 
 test('weight returns the lowest reading of every day up to today with the configured height', async t => {

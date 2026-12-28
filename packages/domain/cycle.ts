@@ -106,8 +106,11 @@ export function cycleBands(days: string[], current: Temporal.PlainDate, history?
     const afterPeriod = previousEnd.add({ days: 1 });
     if (Temporal.PlainDate.compare(windowEnd, afterPeriod) >= 0) {
       const first = Temporal.PlainDate.compare(windowStart, afterPeriod) < 0 ? afterPeriod : windowStart;
-      if (next.equals(nextAfterRecorded)) pastWindow(first, windowEnd);
-      forecast('ovulationForecast', first, windowEnd);
+      const started = next.equals(nextAfterRecorded) && Temporal.PlainDate.compare(first, current) < 0;
+      if (started) pastWindow(first, windowEnd);
+      // Without the history the window of this cycle stays whole, its passed days must not disappear one by one.
+      if (started && !history) result.push(band('ovulationForecast', first, windowEnd));
+      else forecast('ovulationForecast', first, windowEnd);
     }
     const end = next.add({ days: duration - 1 });
     if (Temporal.PlainDate.compare(next, latest.last) > 0) forecast('periodForecast', next, end);
