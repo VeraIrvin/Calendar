@@ -8,6 +8,9 @@ import { calendarEntries, deleteEvent, insertEvent, readCalendarEntries, updateE
 import { calendarWrite } from './db.js';
 import { undoCycle } from './telegram-cycle.js';
 import type { CycleAction } from './telegram-cycle.js';
+import { trackerSummary } from './telegram-lookup.js';
+import { markNamedHabit } from './telegram-tracker.js';
+import { careAnswer } from './telegram-care.js';
 import { mentions } from './telegram-intent.js';
 import type { Draft } from './telegram-intent.js';
 
@@ -120,15 +123,64 @@ export async function agendaLines(date: string) {
   return lines.join('\n');
 }
 
+async function agendaRange(from: string, until: string) {
+  const first = Temporal.PlainDate.from(from);
+  const count = Math.min(first.until(until).days + 1, 31);
+  const days: string[] = [];
+  let free = 0;
+  for (let index = 0; index < count; index++) {
+    const date = first.add({ days: index });
+    const lines = await agendaLines(date.toString());
+    if (!lines) free += 1;
+    if (lines || count <= 7) days.push(`${date.toLocaleString('ru-RU', { weekday: 'short' })}, ${dateLabel(date.toString())}${lines ? '\n' + lines : ': свободно'}`);
+  }
+  if (free && count > 7) days.push(days.length ? 'Остальные дни свободны.' : `${dateLabel(from)} – ${dateLabel(first.add({ days: count - 1 }).toString())}: всё свободно.`);
+  // Telegram rejects messages over 4096 characters.
+  const text = days.join('\n\n');
+  return text.length > 4000 ? text.slice(0, text.lastIndexOf('\n', 3900)) + '\n\nДальше не поместилось, спроси про период покороче.' : text;
+}
+
+async function search(title: string, first: Temporal.PlainDate, last: Temporal.PlainDate) {
+  const [from, until] = [first.toString(), last.toString()];
+  return (await withCalendarMarkers(await calendarEntries(from, until), from, until))
+    .filter(item => { const label = eventLabel(item); return mentions(label, title) || mentions(title, label); })
+    .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime ?? '').localeCompare(b.startTime ?? ''));
+}
+
+async function findEvents(title: string) {
+  const now = today();
+  const line = (item: Entry) => `• ${item.emoji ? item.emoji + ' ' : ''}${eventLabel(item)} · ${describe(item)}`;
+  const next = (await search(title, now, now.add({ years: 1 }))).slice(0, 3);
+  const past = (await search(title, now.subtract({ years: 1 }), now.subtract({ days: 1 }))).filter(item => visibleEnd(item) < now.toString()).at(-1);
+  if (!next.length && !past) return `Не нашла «${title}» ни в прошлом году, ни на год вперёд.`;
+  return [next.length ? 'Впереди:\n' + next.map(line).join('\n') : 'Впереди такого нет.', past && 'В прошлый раз:\n' + line(past)].filter(Boolean).join('\n\n');
+}
+
 export async function executeTelegramCommand(update: number, draft: Draft, voice = false): Promise<Answer> {
   if (draft.question) return ask(draft.question);
-  if (draft.intent === 'unknown') return { text: 'Могу показать день, добавить, перенести или отменить встречу.' };
+  if (draft.intent === 'talk') return { text: draft.reply || 'Не поняла. Скажи, пожалуйста, другими словами.' };
+  const care = careAnswer(draft);
+  if (care) return care;
   if (draft.intent === 'agenda') {
     if (!draft.date) return ask('За какой день показать события?');
+    if (draft.until && draft.until > draft.date) return { text: await agendaRange(draft.date, draft.until) };
     const lines = await agendaLines(draft.date);
     return { text: lines ? `${dateLabel(draft.date)}\n${lines}` : `${dateLabel(draft.date)}: свободный день.` };
   }
-  if (!draft.title) return ask('Как называется событие?');
+  if (draft.intent === 'tracker') {
+    const from = draft.date ?? today().toString();
+    const until = draft.until && draft.until > from ? draft.until : from;
+    return { text: await trackerSummary(draft.metrics?.length ? [...new Set(draft.metrics)] : ['steps', 'sleep', 'pulse', 'weight', 'habits'], from, until) };
+  }
+  if (draft.intent === 'mark_habit') return markNamedHabit(draft.title, draft.date ?? today().toString());
+  if (!draft.title) return ask(draft.intent === 'find_event' ? 'Какое событие найти?' : 'Как называется событие?');
+  if (draft.intent === 'find_event') return { text: await findEvents(draft.title) };
+  if (!draft.date && draft.intent !== 'create_event') {
+    // «Перенеси маникюр на 6-е» names no current day, so the nearest one ahead is meant.
+    const nearest = (await search(draft.title, today(), today().add({ years: 1 }))).find(item => !item.calendarMarker && item.date >= today().toString());
+    if (!nearest) return { text: `Не нашла «${draft.title}» в календаре на год вперёд.` };
+    return executeTelegramCommand(update, { ...draft, date: nearest.date }, voice);
+  }
   if (!draft.date) return ask(draft.intent === 'create_event' ? 'На какую дату поставить событие?' : 'На какой день сейчас записано событие?');
 
   const { title, date } = draft;

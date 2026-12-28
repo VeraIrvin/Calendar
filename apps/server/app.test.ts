@@ -11,6 +11,7 @@ import { cycleMessage, executeCycleCommand, parseCycleText } from './telegram-cy
 import { toggleHabit, trackerQuestions } from './telegram-tracker.js';
 import { cycleStatus } from '../../packages/domain/cycle.js';
 import { groundedTitle } from './telegram-intent.js';
+import { careAnswer } from './telegram-care.js';
 import type { Draft } from './telegram-intent.js';
 import { isGlued, sameLetters, separateKnownWords } from './telegram-spaces.js';
 import { migrate, pool } from './db.js';
@@ -1139,7 +1140,63 @@ test('Telegram sends one picture of evening care jars from 20:00 Moscow time, fo
   assert.equal(photos.length, 0);
   await assert.rejects(sendDueDigests(async () => { throw new Error('offline'); }, at(days[0], '20:00')));
   for (const day of days) for (const time of ['20:01', '20:02']) await sendDueDigests(send, at(day, time));
-  assert.deepEqual(photos, [2, 3, 0, 1, 2].map((n, i) => `https://verairvin.com/cosmetics/evening-${n}.png?date=${days[i]}`));
+  assert.deepEqual(photos.map(url => url.split('?')[0]), [2, 3, 0, 1, 2].map(n => `https://verairvin.com/cosmetics/evening-${n}.png`));
+});
+
+test('Telegram answers what to put on the face with the picture for the asked day and time', () => {
+  const ask = (intent: Draft['intent'], date: string | null, now: string) => {
+    const answer = careAnswer({ intent, date }, Temporal.Instant.from(`${now}:00+03:00`));
+    return answer && [answer.photo?.match(/cosmetics\/(.+)\.png\?at=\d+$/)?.[1], answer.text];
+  };
+  assert.deepEqual(ask('care', '2026-12-28', '2026-12-28T22:23'), ['evening-3', '']);
+  assert.deepEqual(ask('care', null, '2026-12-28T09:00'), ['morning', '']);
+  assert.deepEqual(ask('care_evening', '2026-12-28', '2026-12-28T09:00'), ['evening-3', '']);
+  assert.deepEqual(ask('care', '2026-12-29', '2026-12-29T01:00'), ['evening-3', '']);
+  assert.deepEqual(ask('care', '2026-12-29', '2026-12-28T22:23'), ['evening-0', '29 декабря, вечер']);
+  assert.deepEqual(ask('care_morning', '2026-12-29', '2026-12-28T22:23'), ['morning', '29 декабря, утро']);
+  assert.equal(ask('agenda', '2026-12-28', '2026-12-28T22:23'), null);
+});
+
+test('Telegram looks up periods, events, tracker numbers and marks habits without the language model seeing them', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const now = Temporal.Now.plainDateISO('Europe/Moscow');
+  const soon = now.add({ days: 20 }).toString();
+  const before = now.subtract({ days: 20 }).toString();
+  const word = 'Лоокапум';
+  const habit = randomUUID();
+  const night = '2091-05-02';
+  const clear = async () => {
+    await pool.query('DELETE FROM planner_event WHERE title LIKE $1', [word + '%']);
+    await pool.query('DELETE FROM planner_telegram_command WHERE update_id=0');
+    await pool.query('DELETE FROM planner_goal WHERE id=$1', [habit]);
+    await pool.query('DELETE FROM planner_sleep WHERE day BETWEEN $1 AND $2', ['2091-05-01', '2091-05-03']);
+  };
+  await clear();
+  t.after(clear);
+  for (const day of [before, soon]) await pool.query(`INSERT INTO planner_event(id,title,kind,starts_on,ends_on,color,notes)
+    VALUES ($1,$2,'note',$3,$3,'green','')`, [randomUUID(), word + ' приём', day]);
+  await pool.query(`INSERT INTO planner_goal(id,title,kind,year,starts_on,color) VALUES ($1,$2,'habit',$3,$4,'green')`,
+    [habit, word + 'cube', now.subtract({ days: 7 }).year, now.subtract({ days: 7 }).toString()]);
+  await pool.query(`INSERT INTO planner_sleep(day,asleep,core,deep,rem,awake,started_at,ended_at,updated_at)
+    VALUES ($1,450,300,80,70,10,'2091-05-01 23:30','2091-05-02 07:10',now())`, [night]);
+  const ask = (draft: Partial<Draft>) => executeTelegramCommand(0, { intent: 'talk', title: null, date: null, time: null, newDate: null,
+    newTime: null, durationMinutes: null, allDay: false, question: null, ...draft });
+  assert.equal((await ask({ reply: 'Привет!' })).text, 'Привет!');
+  assert.match((await ask({ intent: 'find_event', title: word })).text, /Впереди:\n• Лоокапум приём[^]*В прошлый раз:\n• Лоокапум приём/);
+  assert.match((await ask({ intent: 'find_event', title: 'Нетакогослова' })).text, /Не нашла/);
+  assert.match((await ask({ intent: 'move_event', title: word + ' приём', newDate: now.add({ days: 21 }).toString() })).text, /Лоокапум приём/);
+  assert.match((await ask({ intent: 'cancel_event', title: 'Нетакогослова' })).text, /Не нашла/);
+  const week = (await ask({ intent: 'agenda', date: soon, until: now.add({ days: 21 }).toString() })).text;
+  assert.match(week, /Лоокапум приём/);
+  for (const metrics of [['sleep'], ['steps'], ['pulse'], ['weight'], ['habits'], ['emotions'], ['goals']] as Draft['metrics'][]) {
+    assert.ok((await ask({ intent: 'tracker', metrics, date: night, until: '2091-05-03' })).text);
+  }
+  assert.match((await ask({ intent: 'tracker', metrics: ['sleep'], date: night })).text, /7 ч 30 мин \(23:30–07:10\)/);
+  const marked = await ask({ intent: 'mark_habit', title: word + 'cube' });
+  assert.match(marked.text, /^Отметила: Лоокапумcube/);
+  assert.match((await ask({ intent: 'tracker', metrics: ['habits'] })).text, /Лоокапумcube: сделано/);
+  assert.match((await ask({ intent: 'mark_habit', title: word, date: now.add({ days: 1 }).toString() })).text, /Заранее/);
 });
 
 test('cycle status names the day and phase and never treats a late period as PMS', () => {

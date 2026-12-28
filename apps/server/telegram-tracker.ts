@@ -1,6 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { today } from '../../packages/domain/calendar.js';
 import { transaction, pool } from './db.js';
+import { mentions } from './telegram-intent.js';
 import { markHabit } from './goal-activity.js';
 import type { Answer, Button } from './telegram-calendar.js';
 
@@ -59,6 +60,19 @@ function questions(date: string, day: Day): Answer | null {
 /** Asks only about trackers that are still empty for the date. Returns null when nothing is left. */
 export async function trackerQuestions(date: string) {
   return questions(date, await readDay(date));
+}
+
+/** Marks the habit she named. The buttons stay under the answer, so a wrong guess is undone with one tap. */
+export async function markNamedHabit(title: string | null, date: string): Promise<Answer> {
+  const current = today();
+  const day = Temporal.PlainDate.from(date);
+  if (day.until(current).days < 0) return { text: 'Заранее отметить не могу, только сегодня и прошедшие дни.' };
+  if (day.until(current).days > 7) return { text: 'Отметить могу только за последнюю неделю.' };
+  const { habits } = await readDay(date);
+  const found = title ? habits.filter(habit => mentions(habit.title, title) || mentions(title, habit.title)) : [];
+  if (found.length !== 1) return { text: habits.length ? 'Какую привычку отметить?' : 'Привычек на этот день нет.', keyboard: keyboard(date, habits, false) };
+  await transaction(client => markHabit(client, found[0].id, date, true));
+  return { text: `Отметила: ${found[0].emoji ? found[0].emoji + ' ' : ''}${found[0].title}.`, keyboard: keyboard(date, [{ ...found[0], done: true }], false) };
 }
 
 export const trackerButton = /^habit:(\d{4}-\d{2}-\d{2}):([a-f0-9-]{36})$/;

@@ -8,6 +8,8 @@ import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js
 import { executeCycleCommand, parseCycleText } from './telegram-cycle.js';
 import { sendDueDigests } from './telegram-digest.js';
 import { emotionsUrl, toggleHabit, trackerButton } from './telegram-tracker.js';
+import { careContext } from './telegram-care.js';
+import type { Recent } from './telegram-intent.js';
 import type { Answer } from './telegram-calendar.js';
 
 const configSchema = z.object({
@@ -91,6 +93,7 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
   }
 
   let followUp: { previousCommand: string; question: string; date: string; voice: boolean; expires: number } | undefined;
+  let recent: { exchange: Recent; expires: number } | undefined;
   let cycleQuestion: { kind: 'mark' | 'unmark'; expires: number } | undefined;
   async function answer(update: number, message: z.infer<typeof messageSchema>): Promise<Answer> {
     const voice = message.voice;
@@ -127,27 +130,34 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
     }
     if (text.startsWith('/')) {
       followUp = undefined;
-      return { text: 'Могу показать день, добавить, перенести или отменить встречу, а ещё отметить или снять месячные. Текст и голосовые для разбора отправляются в DeepSeek. Перед записью из голосового покажу, что услышала, и попрошу подтвердить.' };
+      return { text: 'Пиши как удобно. Покажу и поменяю дела в календаре, найду событие, пришлю уход за лицом, расскажу про шаги, сон, вес и привычки, отмечу месячные. На остальное просто отвечу. Текст и голосовые для разбора отправляются в DeepSeek. Перед записью из голосового покажу, что услышала, и попрошу подтвердить.' };
     }
     const context = followUp && followUp.expires > Date.now() ? followUp : undefined;
     const date = context?.date ?? sentOn.toString();
     let draft;
-    try {
-      draft = await parseTelegramIntent(text, key, date, context && {
-        previousCommand: context.previousCommand, question: context.question,
-      });
-    } catch { return { text: 'DeepSeek не вернул черновик. Попробуй ещё раз.' }; }
+    const details = {
+      ...(context ? { previousCommand: context.previousCommand, question: context.question } : {}),
+      ...(!context && recent && recent.expires > Date.now() ? { recent: recent.exchange } : {}),
+      now: Temporal.Now.zonedDateTimeISO(zone).toPlainTime().toString({ smallestUnit: 'minute' }),
+      care: await careContext(Temporal.PlainDate.from(date)),
+    };
+    const parse = () => parseTelegramIntent(text, key, date, details);
+    try { draft = await parse().catch(parse); }
+    catch { return { text: 'Не получилось разобрать сообщение: сервис распознавания не ответил. Попробуй ещё раз чуть позже.' }; }
+    recent = { exchange: { message: text, intent: draft.intent, date: draft.date, until: draft.until, title: draft.title,
+      metrics: draft.metrics, reply: draft.reply }, expires: Date.now() + 10 * 60_000 };
     const heardVoice = !!voice || !!context?.voice;
     const result = await executeTelegramCommand(update, draft, heardVoice);
+    if (draft.intent === 'create_event' && !result.clarify && /напомни/i.test(text)) result.text += '\n\nСигнала в это время не пришлю, бот пока так не умеет.';
     followUp = result.clarify ? {
       previousCommand: [context?.previousCommand, text].filter(Boolean).join('\n').slice(-3000),
       question: result.text, date, voice: heardVoice, expires: Date.now() + 10 * 60_000,
     } : undefined;
-    return voice ? { ...result, text: `Расслышала: «${text}».\n\n${result.text}` } : result;
+    return voice ? { ...result, text: `Расслышала: «${text}».\n\n${result.text}`.trim() } : result;
   }
 
   function send(result: Answer) {
-    if (result.photo) return telegram('sendPhoto', { chat_id: chat, photo: result.photo, protect_content: true });
+    if (result.photo) return telegram('sendPhoto', { chat_id: chat, photo: result.photo, protect_content: true, ...(result.text ? { caption: result.text } : {}) });
     return telegram('sendMessage', {
       chat_id: chat, text: result.text, protect_content: true,
       ...(result.buttons || result.keyboard ? { reply_markup: { inline_keyboard: result.keyboard ?? [result.buttons] } } : {}),

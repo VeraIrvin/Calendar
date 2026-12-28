@@ -3,6 +3,7 @@ import { zone } from '../../packages/domain/calendar.js';
 import { pool, transaction } from './db.js';
 import { agendaLines } from './telegram-calendar.js';
 import type { Answer } from './telegram-calendar.js';
+import { carePicture } from './telegram-care.js';
 import { cycleMessage, readCycleStatus } from './telegram-cycle.js';
 import { trackerQuestions } from './telegram-tracker.js';
 
@@ -18,11 +19,7 @@ export const digests: Digest[] = [
     const status = await readCycleStatus(date);
     return status && { text: cycleMessage(status) };
   } },
-  // Pictures of tonight's jars come from the cosmetics page, which numbers its four-day cycle by days since the epoch.
-  { kind: 'care', from: 20, until: 24, build: async date => {
-    const day = Temporal.PlainDate.from('1970-01-01').until(date).days;
-    return { text: '', photo: `https://verairvin.com/cosmetics/evening-${day % 4}.png?date=${date}` };
-  } },
+  { kind: 'care', from: 20, until: 24, build: async date => carePicture(date, 'evening') },
   { kind: 'evening', from: 21, until: 24, build: date => trackerQuestions(date.toString()) },
 ];
 
