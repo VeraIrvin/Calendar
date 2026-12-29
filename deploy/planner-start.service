@@ -1,0 +1,14 @@
+[Unit]
+Description=Start the planner containers after a server reboot
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/podman start planner-production-db-1
+ExecStart=/usr/bin/podman start planner-production-app-1
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
