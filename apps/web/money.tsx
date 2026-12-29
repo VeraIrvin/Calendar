@@ -129,6 +129,7 @@ function SavingsJar({ stats, unit, month, closed, disabled, busy, change, add, m
   const funded = stats.target !== null && stats.amount >= stats.target;
   const celebrate = !!(funded && motion && motion.amount > 0 && stats.target !== null && motion.previous < stats.target);
   const [adjusting, setAdjusting] = useState(false);
+  const [pressed, setPressed] = useState<number>();
   const [count, setCount] = useState(stats.amount);
   const visibleCount = useRef(stats.amount);
   const motionId = motion?.id;
@@ -155,10 +156,18 @@ function SavingsJar({ stats, unit, month, closed, disabled, busy, change, add, m
     return () => cancelAnimationFrame(frame);
   }, [motionId, stats.amount]);
 
+  // A tap is too short for :active alone, so the button stays green for a moment.
+  useEffect(() => {
+    if (pressed === undefined || busy) return;
+    const timer = window.setTimeout(() => setPressed(undefined), 350);
+    return () => window.clearTimeout(timer);
+  }, [pressed, busy]);
+
   const shown = motion ? count : stats.amount;
   const shownProgress = percent({ amount: shown, target: stats.target });
   function amountButton(value: number) {
-    return <button key={value} type="button" disabled={disabled || busy} onClick={() => add(value)}>
+    return <button key={value} type="button" disabled={disabled || busy} data-pressed={pressed === value || undefined}
+      onClick={() => { setPressed(value); add(value); }}>
       {value < 0 ? '−' : '+'}{rubles(Math.abs(value), unit)}
       {motion?.amount === value && <i key={motion.id} className="money-button-ring" aria-hidden="true" />}
     </button>;

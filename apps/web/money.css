@@ -150,13 +150,10 @@
   position: relative; min-width: 0; min-height: 40px; padding: 4px 2px; border: 1px solid #d3e6df; border-radius: 23px;
   background: #fff; color: var(--money-ink); font-size: clamp(12px, 1.35vw, 15px); font-weight: 650; white-space: nowrap;
 }
-.money-quick-add button:hover { background: #eff9f5; }
-.money-quick-add button:last-child { background: #078465; border-color: #078465; color: white; }
-.money-quick-add button:last-child:hover { background: #066e54; }
+@media (hover: hover) { .money-quick-add button:hover { background: #eff9f5; } }
 .money-quick-add button:disabled { opacity: .48; cursor: default; }
+.money-quick-add button:active:enabled, .money-quick-add button[data-pressed] { background: #078465; border-color: #078465; color: white; opacity: 1; }
 .money-quick-add[hidden] { display: none; }
-.money-quick-withdraw button:last-child { background: #fff; border-color: #d3e6df; color: var(--money-ink); }
-.money-quick-withdraw button:last-child:hover { background: #eff9f5; }
 .money-button-ring {
   position: absolute; pointer-events: none; inset: -2px; border: 2px solid #39bba3; border-radius: inherit;
   animation: money-button-ripple 460ms ease-out both;
