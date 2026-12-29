@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { day } from '../../packages/domain/calendar.js';
 import { activeGoalOn } from '../../packages/domain/goals.js';
 import { pool, transaction } from './db.js';
-import { dailyValues, mergeSteps, sampleShape, saveDailyPulse, shortcutInput } from './health-shortcut.js';
+import { dailyValues, deviceTotal, mergeSteps, sampleShape, saveDailyPulse, shortcutInput } from './health-shortcut.js';
 import { pulseMetric, restingMetric, savePulse, saveResting, saveSleep, sleepMetric } from './health-days.js';
 
 export const healthEndpoint = '/integrations/apple-health/steps';
@@ -163,8 +163,10 @@ export async function registerHealthIngest(app: FastifyInstance) {
     if (!saved) return reply.code(401).send({ message: 'Ключ не подходит. Возьми новый в настройках планера.' });
     const last = steps?.at(-1);
     const [, month, date] = last?.date.split('-') ?? [];
+    const devices = last && data.phone.length ? ` (часы ${deviceTotal(data.steps, data.days, last.date, 200_000)}, телефон ${
+      deviceTotal(data.phone, data.phoneDays, last.date, 200_000)})` : '';
     const report = [
-      !steps ? 'Шаги не прочитались. Проверь, что у часов и телефона одинаковый Group by, а в датах включено время' : last ? `Шаги записаны, за ${date}.${month}: ${last.value}` : 'Шагов в выгрузке нет',
+      !steps ? 'Шаги не прочитались. Проверь, что у часов и телефона одинаковый Group by, а в датах включено время' : last ? `Шаги записаны, за ${date}.${month}: ${last.value}${devices}` : 'Шагов в выгрузке нет',
       !pulse ? 'Пульс не прочитался' : pulse.length && 'Пульс записан',
       !resting ? 'Пульс в покое не прочитался' : resting.length && 'Пульс в покое записан',
     ].filter(Boolean).join('. ') + '.';

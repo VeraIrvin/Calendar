@@ -60,6 +60,10 @@ export function mergeSteps(watch: [values: string[], times: string[]], phone: [v
   return withoutCutDay([...days].map(([date, value]) => ({ date, value })));
 }
 
+/** What one device counted on a day, shown in the answer so that a wrong source in the shortcut is noticed. */
+export const deviceTotal = (values: string[], times: string[], date: string, max: number) =>
+  values.reduce((sum, value, index) => sum + (times[index]?.startsWith(date) ? sampleNumber(value, max) : 0), 0);
+
 /** Digits and letters are masked, so the log shows the format of a refused value but not the value. */
 export const sampleShape = (values: string[]) =>
   `${values.length}: ${(values[0] ?? '').slice(0, 40).replace(/\d/g, '9').replace(/\p{L}/gu, 'a')}`;
