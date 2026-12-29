@@ -14,7 +14,7 @@ const periods = [{ id: 'week', label: 'Неделя' }, { id: 'month', label: '�
 type Period = (typeof periods)[number]['id'];
 type Health = { nights: SleepNight[]; pulse: PulseDay[] };
 type Slot = { key: string; label: string; title: string };
-type Bar = Slot & { low: number; high: number; mark?: number | null; value: string };
+type Bar = Slot & { low: number; high: number; mark?: number | null; details: string[] };
 type Toggle = { open: boolean; toggle: () => void };
 type Choice = { period: Period; choose: (period: Period) => void };
 type Scale = { min: number; max: number; step: number; unit: string };
@@ -49,10 +49,17 @@ function Chart({ bars, scale: { min, max, step, unit } }: { bars: Bar[]; scale: 
     <div className="health-lines" aria-hidden="true">
       {lines.map(value => <span key={value} style={{ bottom: place(value) }}>{value}{unit}</span>)}
     </div>
-    <ul>{bars.map(bar => <li key={bar.key} title={`${bar.title}: ${bar.value}`} aria-label={`${bar.title}: ${bar.value}`}>
+    <ul>{bars.map((bar, index) => <li key={bar.key} tabIndex={bar.details.length ? 0 : undefined}
+      aria-label={`${bar.title}: ${bar.details.join(', ') || 'нет данных'}`}>
       {bar.high > bar.low && <i style={{ bottom: place(bar.low), top: `calc(100% - ${place(bar.high)})` }} />}
       {bar.mark && <b style={{ bottom: place(bar.mark) }} />}
       <span aria-hidden="true">{bar.label}</span>
+      {bar.details.length > 0 && <div className="health-tip" aria-hidden="true"
+        data-side={index < bars.length / 4 ? 'left' : index >= bars.length * 3 / 4 ? 'right' : undefined}
+        style={{ bottom: `calc(${place(Math.max(bar.high, bar.mark ?? 0))} + 9px)` }}>
+        <small>{bar.title}</small>
+        {bar.details.map((line, order) => order ? <em key={line}>{line}</em> : <strong key={line}>{line}</strong>)}
+      </div>}
     </li>)}</ul>
   </div>;
 }
@@ -82,7 +89,7 @@ function SleepCard({ nights, current, ...toggle }: Toggle & { nights: SleepNight
   const known = last ? phases.filter(phase => last[phase.key] > 0) : [];
   const bars = slots(period, current).map((slot): Bar => {
     const minutes = average(nights.filter(night => night.date.startsWith(slot.key)).map(night => night.asleep));
-    return { ...slot, low: 0, high: (minutes ?? 0) / 60, value: minutes === null ? 'нет данных' : duration(minutes) };
+    return { ...slot, low: 0, high: (minutes ?? 0) / 60, details: minutes === null ? [] : [duration(minutes)] };
   });
   const first = slots(period, current)[0].key;
   const mean = average(nights.filter(night => night.date >= first).map(night => night.asleep));
@@ -111,8 +118,10 @@ function PulseCard({ pulse, current, ...toggle }: Toggle & { pulse: PulseDay[]; 
   const bars = slots(period, current).map((slot): Bar => {
     const days = pulse.filter(day => day.date.startsWith(slot.key));
     const [low, high, mark] = [average(days.map(day => day.low)), average(days.map(day => day.high)), average(days.map(day => day.resting))];
-    const value = [low !== null && `${low}–${high}`, mark !== null && `в покое ${mark}`].filter(Boolean).join(', ');
-    return { ...slot, low: low ?? 0, high: high ?? 0, mark, value: value || 'нет данных' };
+    const middle = average(days.map(day => day.average));
+    const details = [low !== null && `${low}–${high} уд/мин`, middle !== null && `в среднем ${middle}`, mark !== null && `в покое ${mark}`]
+      .filter(line => line !== false);
+    return { ...slot, low: low ?? 0, high: high ?? 0, mark, details };
   });
   const first = slots(period, current)[0].key;
   const mean = average(pulse.filter(day => day.date >= first).map(day => day.resting));

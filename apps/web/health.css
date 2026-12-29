@@ -43,6 +43,19 @@ button.health-icon[aria-expanded=true] { color: #fff; background: var(--icon); }
 .health-pulse .health-chart li i { max-width: 14px; border-radius: 7px; }
 .health-chart li b { position: absolute; left: 50%; width: 8px; height: 8px; transform: translate(-50%, 50%); border-radius: 50%; background: var(--bar-strong); }
 .health-chart li span { position: absolute; top: calc(100% + 9px); left: 50%; transform: translateX(-50%); color: #66677f; font-size: 12px; line-height: 1; white-space: nowrap; }
+.health-chart li[tabindex]:is(:hover, :focus-visible, :focus) i { filter: saturate(1.25) brightness(.9); }
+.health-chart li[tabindex] { outline: none; }
+.health-chart li[tabindex]:focus-visible { border-radius: 6px; outline: 2px solid var(--icon); }
+.health-tip {
+  position: absolute; left: 50%; z-index: 3; display: grid; gap: 2px; visibility: hidden; padding: 8px 11px; transform: translateX(-50%);
+  border-radius: 10px; color: #fff; background: #2b2c4d; box-shadow: 0 6px 18px #2b2c4d33; text-align: center; white-space: nowrap; pointer-events: none;
+}
+.health-tip[data-side=left] { left: 0; transform: none; }
+.health-tip[data-side=right] { right: 0; left: auto; transform: none; }
+.health-tip small, .health-tip em { color: #d5d6ea; font-size: 12px; font-style: normal; }
+.health-tip strong { font-size: 15px; font-weight: 650; }
+.health-chart li:is(:hover, :focus) > .health-tip { visibility: visible; }
+.health-chart ul:hover li:focus:not(:hover) > .health-tip { visibility: hidden; }
 @media (max-width: 680px) {
   .health-block .money-cards, .health-panel ul { grid-template-columns: minmax(0, 1fr); }
   .health-chart li span { font-size: 11px; }
