@@ -42,7 +42,7 @@ export function dailyValues(values: string[], dates: string[], min: number, max:
  * Like Apple Health, the watch is trusted first. The phone replaces it only in an hour when the watch missed most of
  * the steps, that is when it was not worn; taking the larger count every hour would add up the noise of both devices.
  */
-export function mergeSteps(watch: [values: string[], times: string[]], phone: [values: string[], times: string[]], max: number) {
+export function mergeSteps(watch: [values: string[], times: string[]], phone: [values: string[], times: string[]], max: number, share = 0.5) {
   const lists = [watch, phone].map(([values, times]) => {
     const rows = values.map((value, index) => ({ time: (times[index] ?? '').slice(0, 13), value: sampleNumber(value, max) }));
     const valid = values.length === times.length && new Set(rows.map(row => row.time)).size === rows.length && rows.every(row =>
@@ -56,7 +56,7 @@ export function mergeSteps(watch: [values: string[], times: string[]], phone: [v
   if (first.length && second.length && hourly(first) !== hourly(second)) return;
   const slots = new Map<string, number>();
   for (const { time, value } of first) slots.set(time, value);
-  for (const { time, value } of second) if ((slots.get(time) ?? 0) < value / 2) slots.set(time, value);
+  for (const { time, value } of second) if ((slots.get(time) ?? 0) <= value * share) slots.set(time, value);
   const days = new Map<string, number>();
   for (const [time, value] of slots) days.set(time.slice(0, 10), (days.get(time.slice(0, 10)) ?? 0) + value);
   return withoutCutDay([...days].map(([date, value]) => ({ date, value })));

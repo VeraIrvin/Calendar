@@ -144,6 +144,13 @@ export async function registerHealthIngest(app: FastifyInstance) {
     if (!input.success) return reply.code(400).send({ message: 'Не удалось прочитать данные. Проверь поля steps и days.' });
     const { data } = input;
     const steps = mergeSteps([data.steps, data.days], [data.phone, data.phoneDays], 200_000);
+    // Temporary: daily totals by several rules, to choose the one closest to the known Apple Health totals.
+    if (steps?.length && data.phone.length) {
+      const check = Object.fromEntries([-1, 0, .05, .1, .25, .5, 1].map(share => [share,
+        mergeSteps([data.steps, data.days], [data.phone, data.phoneDays], 200_000, share)?.map(row => row.date.slice(5) + '=' + row.value).join(' ')]));
+      const only = mergeSteps([[], []], [data.phone, data.phoneDays], 200_000)?.map(row => row.date.slice(5) + '=' + row.value).join(' ');
+      request.log.info({ check, only }, 'Step merge check');
+    }
     const pulse = dailyValues(data.pulse, data.pulseDays, 20, 300);
     const resting = dailyValues(data.resting, data.restingDays, 20, 300);
     if (!steps || !pulse || !resting) {
