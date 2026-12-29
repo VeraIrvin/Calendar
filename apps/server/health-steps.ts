@@ -5,9 +5,11 @@ import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 import { day } from '../../packages/domain/calendar.js';
 import { activeGoalOn } from '../../packages/domain/goals.js';
+import { duration } from '../../packages/domain/health.js';
 import { pool, transaction } from './db.js';
 import { dailyValues, deviceTotal, mergeSteps, sampleShape, saveDailyPulse, shortcutInput } from './health-shortcut.js';
-import { pulseMetric, restingMetric, savePulse, saveResting, saveSleep, sleepMetric } from './health-days.js';
+import { sleepNights } from './health-sleep.js';
+import { pulseMetric, restingMetric, saveNight, savePulse, saveResting, saveSleep, sleepMetric } from './health-days.js';
 
 export const healthEndpoint = '/integrations/apple-health/steps';
 export const shortcutEndpoint = '/integrations/apple-health/shortcut';
@@ -144,17 +146,12 @@ export async function registerHealthIngest(app: FastifyInstance) {
     if (!input.success) return reply.code(400).send({ message: 'Не удалось прочитать данные. Проверь поля steps и days.' });
     const { data } = input;
     const steps = mergeSteps([data.steps, data.days], [data.phone, data.phoneDays], 200_000);
-    // Temporary: daily totals by several rules, to choose the one closest to the known Apple Health totals.
-    if (steps?.length && data.phone.length) {
-      const check = Object.fromEntries([-1, 0, .05, .1, .25, .5, 1].map(share => [share,
-        mergeSteps([data.steps, data.days], [data.phone, data.phoneDays], 200_000, share)?.map(row => row.date.slice(5) + '=' + row.value).join(' ')]));
-      const only = mergeSteps([[], []], [data.phone, data.phoneDays], 200_000)?.map(row => row.date.slice(5) + '=' + row.value).join(' ');
-      request.log.info({ check, only }, 'Step merge check');
-    }
     const pulse = dailyValues(data.pulse, data.pulseDays, 20, 300);
     const resting = dailyValues(data.resting, data.restingDays, 20, 300);
-    if (!steps || !pulse || !resting) {
-      request.log.warn({ shapes: Object.fromEntries(Object.entries(data).map(([name, values]) => [name, sampleShape(values)])) },
+    const nights = sleepNights(data.sleep, data.sleepStart, data.sleepEnd);
+    if (!steps || !pulse || !resting || !nights) {
+      request.log.warn({ shapes: Object.fromEntries(Object.entries(data).map(([name, values]) => [name, sampleShape(values)])),
+        phases: [...new Set(data.sleep.map(label => label.replace(/\d/g, '9').slice(0, 30)))].slice(0, 10) },
         'Apple Health shortcut rejected');
     }
     const saved = await transaction(async client => {
@@ -165,6 +162,7 @@ export async function registerHealthIngest(app: FastifyInstance) {
       }
       if (pulse) await saveDailyPulse(client, 'average', pulse, received);
       if (resting) await saveDailyPulse(client, 'resting', resting, received);
+      for (const night of nights ?? []) await saveNight(client, night, received);
       return true;
     });
     if (!saved) return reply.code(401).send({ message: 'Ключ не подходит. Возьми новый в настройках планера.' });
@@ -176,7 +174,8 @@ export async function registerHealthIngest(app: FastifyInstance) {
       !steps ? 'Шаги не прочитались. Проверь, что у часов и телефона одинаковый Group by, а в датах включено время' : last ? `Шаги записаны, за ${date}.${month}: ${last.value}${devices}` : 'Шагов в выгрузке нет',
       !pulse ? 'Пульс не прочитался' : pulse.length && 'Пульс записан',
       !resting ? 'Пульс в покое не прочитался' : resting.length && 'Пульс в покое записан',
+      !nights ? 'Сон не прочитался' : nights.length && `Сон записан, за ${nights.at(-1)!.day.slice(8)}.${nights.at(-1)!.day.slice(5, 7)}: ${duration(nights.at(-1)!.asleep)}`,
     ].filter(Boolean).join('. ') + '.';
-    return reply.code(steps?.length || pulse?.length || resting?.length ? 200 : 400).send({ message: report });
+    return reply.code(steps?.length || pulse?.length || resting?.length || nights?.length ? 200 : 400).send({ message: report });
   });
 }

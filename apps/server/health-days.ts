@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { day } from '../../packages/domain/calendar.js';
 import type { PulseDay, SleepNight } from '../../packages/domain/health.js';
 import { pool } from './db.js';
+import type { Night } from './health-sleep.js';
 
 const hours = z.number().min(0).max(24).default(0);
 // The offset is dropped on purpose: a night is shown by the clock of the place where it was slept.
@@ -31,21 +32,27 @@ export const restingMetric = z.object({
 
 const minutes = (value: number) => Math.round(value * 60);
 
+export async function saveNight(client: PoolClient, night: Night, received: Temporal.Instant) {
+  // The next day's export can cut a night at midnight, so a shorter version never replaces a longer one.
+  const { rowCount } = await client.query(`
+    INSERT INTO planner_sleep(day, asleep, core, deep, rem, awake, started_at, ended_at, updated_at)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+    ON CONFLICT (day) DO UPDATE SET asleep=EXCLUDED.asleep, core=EXCLUDED.core, deep=EXCLUDED.deep, rem=EXCLUDED.rem,
+      awake=EXCLUDED.awake, started_at=EXCLUDED.started_at, ended_at=EXCLUDED.ended_at, updated_at=EXCLUDED.updated_at
+    WHERE planner_sleep.asleep <= EXCLUDED.asleep
+  `, [night.day, night.asleep, night.core, night.deep, night.rem, night.awake, night.startedAt, night.endedAt, received.toString()]);
+  return rowCount ?? 0;
+}
+
 export async function saveSleep(client: PoolClient, { data }: z.infer<typeof sleepMetric>, received: Temporal.Instant) {
   let saved = 0;
   for (const night of data) {
     const asleep = minutes(night.totalSleep || night.asleep + night.core + night.deep + night.rem);
     if (!asleep) continue;
-    // The next day's export can cut a night at midnight, so a shorter version never replaces a longer one.
-    const { rowCount } = await client.query(`
-      INSERT INTO planner_sleep(day, asleep, core, deep, rem, awake, started_at, ended_at, updated_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-      ON CONFLICT (day) DO UPDATE SET asleep=EXCLUDED.asleep, core=EXCLUDED.core, deep=EXCLUDED.deep, rem=EXCLUDED.rem,
-        awake=EXCLUDED.awake, started_at=EXCLUDED.started_at, ended_at=EXCLUDED.ended_at, updated_at=EXCLUDED.updated_at
-      WHERE planner_sleep.asleep <= EXCLUDED.asleep
-    `, [night.date.slice(0, 10), asleep, minutes(night.core), minutes(night.deep), minutes(night.rem), minutes(night.awake),
-      night.sleepStart, night.sleepEnd, received.toString()]);
-    saved += rowCount ?? 0;
+    saved += await saveNight(client, {
+      day: night.date.slice(0, 10), asleep, core: minutes(night.core), deep: minutes(night.deep), rem: minutes(night.rem),
+      awake: minutes(night.awake), startedAt: night.sleepStart, endedAt: night.sleepEnd,
+    }, received);
   }
   return saved;
 }

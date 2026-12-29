@@ -627,7 +627,7 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   const goalId = randomUUID();
   t.after(async () => {
     await pool.query('DELETE FROM planner_goal WHERE id=$1', [goalId]);
-    await pool.query("DELETE FROM planner_sleep WHERE day='2027-01-10'");
+    await pool.query("DELETE FROM planner_sleep WHERE day BETWEEN '2027-01-09' AND '2027-01-11'");
     await pool.query("DELETE FROM planner_pulse WHERE day='2027-01-10'");
     await app.close();
   });
@@ -732,6 +732,16 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   assert.equal((await send({ phone: devices.phone, phoneDays: devices.phoneDays })).json().message, 'Шаги записаны, за 14.01: 1240 (часы 0, телефон 1240).');
   assert.equal((await send({ ...devices, steps: '1\n500', days: iso('2027-01-13', '2027-01-14') })).statusCode, 400);
   assert.equal((await send({ phone: '1\n2', phoneDays: '2027-01-14\n2027-01-14' })).statusCode, 400);
+  const parts = [['In Bed', '08T22:00', '09T09:00'], ['Core', '08T23:00', '09T07:00'], // the cut first night
+    ['Awake', '10T23:30', '10T23:40'], ['Core', '10T23:40', '11T03:00'], ['Deep', '11T03:00', '11T04:00'], ['Awake', '11T04:00', '11T04:10'],
+    ['REM', '11T04:10', '11T06:40'], ['Core', '11T06:00', '11T07:00'], ['Awake', '11T07:00', '11T07:20'], ['Core', '11T14:00', '11T14:30']];
+  const column = (index: number) => parts.map(part => index ? `2027-01-${part[index]}:00+04:00` : part[0]).join('\n');
+  const slept = await send({ sleep: column(0), sleepStart: column(1), sleepEnd: column(2) });
+  assert.equal(slept.json().message, 'Шагов в выгрузке нет. Сон записан, за 11.01: 7 ч 10 мин.', slept.body);
+  const lastNight = (await app.inject({ url: api + '/health', headers })).json().nights;
+  assert.deepEqual(lastNight.filter((item: { date: string }) => ['2027-01-09', '2027-01-11'].includes(item.date)),
+    [{ date: '2027-01-11', asleep: 430, core: 220, deep: 60, rem: 150, awake: 10, start: '23:40', end: '07:00' }]);
+  assert.equal((await send({ sleep: 'Core\nFoo', sleepStart: column(1), sleepEnd: column(2) })).statusCode, 400);
   const combined = (await app.inject({ url: api + '/health', headers })).json().pulse;
   assert.deepEqual(combined.filter((item: { date: string }) => item.date === '2027-01-10'),
     [{ date: '2027-01-10', resting: 61, low: 51, average: 72, high: 138 }]);
