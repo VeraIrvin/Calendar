@@ -7,7 +7,7 @@ import { day } from '../../packages/domain/calendar.js';
 import { activeGoalOn } from '../../packages/domain/goals.js';
 import { duration } from '../../packages/domain/health.js';
 import { pool, transaction } from './db.js';
-import { dailyValues, deviceTotal, mergeSteps, sampleShape, saveDailyPulse, shortcutInput } from './health-shortcut.js';
+import { dailyValues, deviceTotal, mergeSteps, pulseDays, sampleShape, savePulseDays, saveRestingPulse, shortcutInput } from './health-shortcut.js';
 import { sleepNights } from './health-sleep.js';
 import { pulseMetric, restingMetric, saveNight, savePulse, saveResting, saveSleep, sleepMetric } from './health-days.js';
 
@@ -138,7 +138,7 @@ export async function registerHealthIngest(app: FastifyInstance) {
   });
 
   // Answers are read by a person: the last action of the shortcut shows them on the phone.
-  app.post(shortcutEndpoint, { bodyLimit: 262_144 }, async (request, reply) => {
+  app.post(shortcutEndpoint, { bodyLimit: 1_048_576 }, async (request, reply) => {
     const received = Temporal.Now.instant();
     const token = bearer(request.headers.authorization);
     if (!token) return reply.code(401).send({ message: 'Нет ключа. Проверь заголовок Authorization.' });
@@ -146,7 +146,7 @@ export async function registerHealthIngest(app: FastifyInstance) {
     if (!input.success) return reply.code(400).send({ message: 'Не удалось прочитать данные. Проверь поля steps и days.' });
     const { data } = input;
     const steps = mergeSteps([data.steps, data.days], [data.phone, data.phoneDays], 200_000);
-    const pulse = dailyValues(data.pulse, data.pulseDays, 20, 300);
+    const pulse = pulseDays(data.pulse, data.pulseDays);
     const resting = dailyValues(data.resting, data.restingDays, 20, 300);
     const nights = sleepNights(data.sleep, data.sleepStart, data.sleepEnd);
     if (!steps || !pulse || !resting || !nights) {
@@ -160,8 +160,8 @@ export async function registerHealthIngest(app: FastifyInstance) {
       if (steps?.length) {
         await saveSteps(client, link, steps.map(row => ({ date: row.date, steps: row.value, measuredAt: received.toString() })), received);
       }
-      if (pulse) await saveDailyPulse(client, 'average', pulse, received);
-      if (resting) await saveDailyPulse(client, 'resting', resting, received);
+      if (pulse) await savePulseDays(client, pulse, received);
+      if (resting) await saveRestingPulse(client, resting, received);
       for (const night of nights ?? []) await saveNight(client, night, received);
       return true;
     });
@@ -172,7 +172,8 @@ export async function registerHealthIngest(app: FastifyInstance) {
       deviceTotal(data.phone, data.phoneDays, last.date, 200_000)})` : '';
     const report = [
       !steps ? 'Шаги не прочитались. Проверь, что у часов и телефона одинаковый Group by, а в датах включено время' : last ? `Шаги записаны, за ${date}.${month}: ${last.value}${devices}` : 'Шагов в выгрузке нет',
-      !pulse ? 'Пульс не прочитался' : pulse.length && 'Пульс записан',
+      !pulse ? 'Пульс не прочитался' : pulse.length && `Пульс записан, за ${pulse.at(-1)!.date.slice(8)}.${pulse.at(-1)!.date.slice(5, 7)}: ${
+        [pulse.at(-1)!.low, pulse.at(-1)!.value, pulse.at(-1)!.high].filter(value => value !== null).join(' / ')}`,
       !resting ? 'Пульс в покое не прочитался' : resting.length && 'Пульс в покое записан',
       !nights ? 'Сон не прочитался' : nights.length && `Сон записан, за ${nights.at(-1)!.day.slice(8)}.${nights.at(-1)!.day.slice(5, 7)}: ${duration(nights.at(-1)!.asleep)}`,
     ].filter(Boolean).join('. ') + '.';

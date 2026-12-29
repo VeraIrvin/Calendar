@@ -4,8 +4,8 @@ import { z } from 'zod';
 import { day } from '../../packages/domain/calendar.js';
 
 // A list of Health samples put into a JSON text field arrives as one value per line; a single sample can be a bare number.
-const cell = z.union([z.string().max(20_000), z.number()]);
-const lines = z.union([cell, z.array(cell).max(400)]).optional().transform(value =>
+const cell = z.union([z.string().max(300_000), z.number()]);
+const lines = z.union([cell, z.array(cell).max(10_000)]).optional().transform(value =>
   [value ?? []].flat().flatMap(item => String(item).split('\n')).map(item => item.trim()).filter(Boolean));
 
 /** Daily totals sent by the iPhone Shortcuts app: values and their dates come as parallel lists. */
@@ -27,7 +27,7 @@ export function sampleNumber(text: string, max: number) {
 }
 
 // "In the last 7 days" counts from the current minute, so the oldest day can be cut and is left out.
-const withoutCutDay = (rows: { date: string; value: number }[]) =>
+const withoutCutDay = <Row extends { date: string }>(rows: Row[]) =>
   rows.sort((a, b) => a.date.localeCompare(b.date)).slice(rows.length > 1 ? 1 : 0);
 
 export function dailyValues(values: string[], dates: string[], min: number, max: number) {
@@ -65,6 +65,23 @@ export function mergeSteps(watch: [values: string[], times: string[]], phone: [v
   return withoutCutDay([...days].map(([date, value]) => ({ date, value })));
 }
 
+/** Heart rate comes as separate samples, which give the range of a day, or as one average per day. */
+export function pulseDays(values: string[], times: string[]) {
+  if (values.length !== times.length) return;
+  const days = new Map<string, number[]>();
+  for (const [index, text] of values.entries()) {
+    const date = times[index].slice(0, 10);
+    const value = sampleNumber(text, 300);
+    if (!day.safeParse(date).success || !(value >= 20 && value <= 300)) return;
+    days.set(date, [...(days.get(date) ?? []), value]);
+  }
+  const samples = [...days.values()].some(list => list.length > 1);
+  return withoutCutDay([...days].map(([date, list]) => ({
+    date, value: Math.round(list.reduce((sum, value) => sum + value, 0) / list.length),
+    low: samples ? Math.min(...list) : null, high: samples ? Math.max(...list) : null,
+  })));
+}
+
 /** What one device counted on a day, shown in the answer so that a wrong source in the shortcut is noticed. */
 export const deviceTotal = (values: string[], times: string[], date: string, max: number) =>
   values.reduce((sum, value, index) => sum + (times[index]?.startsWith(date) ? sampleNumber(value, max) : 0), 0);
@@ -73,12 +90,22 @@ export const deviceTotal = (values: string[], times: string[], date: string, max
 export const sampleShape = (values: string[]) =>
   `${values.length}: ${(values[0] ?? '').slice(0, 40).replace(/\d/g, '9').replace(/\p{L}/gu, 'a')}`;
 
-export async function saveDailyPulse(client: PoolClient, column: 'average' | 'resting',
-  rows: { date: string; value: number }[], received: Temporal.Instant) {
+export async function saveRestingPulse(client: PoolClient, rows: { date: string; value: number }[], received: Temporal.Instant) {
   for (const row of rows) {
     await client.query(`
-      INSERT INTO planner_pulse(day, ${column}, updated_at) VALUES ($1,$2,$3)
-      ON CONFLICT (day) DO UPDATE SET ${column}=EXCLUDED.${column}, updated_at=EXCLUDED.updated_at
+      INSERT INTO planner_pulse(day, resting, updated_at) VALUES ($1,$2,$3)
+      ON CONFLICT (day) DO UPDATE SET resting=EXCLUDED.resting, updated_at=EXCLUDED.updated_at
     `, [row.date, row.value, received.toString()]);
+  }
+}
+
+export async function savePulseDays(client: PoolClient, rows: NonNullable<ReturnType<typeof pulseDays>>, received: Temporal.Instant) {
+  for (const row of rows) {
+    // An average alone keeps the range that is already known.
+    await client.query(`
+      INSERT INTO planner_pulse(day, low, average, high, updated_at) VALUES ($1,$2,$3,$4,$5)
+      ON CONFLICT (day) DO UPDATE SET low=coalesce(EXCLUDED.low, planner_pulse.low), average=EXCLUDED.average,
+        high=coalesce(EXCLUDED.high, planner_pulse.high), updated_at=EXCLUDED.updated_at
+    `, [row.date, row.low, row.value, row.high, received.toString()]);
   }
 }

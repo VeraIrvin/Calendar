@@ -720,7 +720,7 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   const daily = await send({ steps: '300\n8\u00a0124\n5402,7', days: iso('2027-01-11', '2027-01-12', '2027-01-13'),
     pulse: '60\n71,532', pulseDays: iso('2027-01-09', '2027-01-10'), resting: 'x', restingDays: iso('2027-01-10') });
   assert.equal(daily.statusCode, 200, daily.body);
-  assert.equal(daily.json().message, 'Шаги записаны, за 13.01: 5403. Пульс записан. Пульс в покое не прочитался.');
+  assert.equal(daily.json().message, 'Шаги записаны, за 13.01: 5403. Пульс записан, за 10.01: 72. Пульс в покое не прочитался.');
   const kept = await pool.query(`SELECT to_char(recorded_on,'YYYY-MM-DD') AS date, steps FROM planner_goal_health_step
     WHERE goal_id=$1 AND recorded_on BETWEEN '2027-01-11' AND '2027-01-13' ORDER BY 1`, [goalId]);
   assert.deepEqual(kept.rows, [{ date: '2027-01-12', steps: 8124 }, { date: '2027-01-13', steps: 5403 }]);
@@ -732,6 +732,8 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   assert.equal((await send({ phone: devices.phone, phoneDays: devices.phoneDays })).json().message, 'Шаги записаны, за 14.01: 1240 (часы 0, телефон 1240).');
   assert.equal((await send({ ...devices, steps: '1\n500', days: iso('2027-01-13', '2027-01-14') })).statusCode, 400);
   assert.equal((await send({ phone: '1\n2', phoneDays: '2027-01-14\n2027-01-14' })).statusCode, 400);
+  const beats = await send({ pulse: '80\n55\n140\n60', pulseDays: hours('2027-01-09T10', '2027-01-10T10', '2027-01-10T11', '2027-01-10T12') });
+  assert.equal(beats.json().message, 'Шагов в выгрузке нет. Пульс записан, за 10.01: 55 / 85 / 140.', beats.body);
   const parts = [['In Bed', '08T22:00', '09T09:00'], ['Core', '08T23:00', '09T07:00'], // the cut first night
     ['Awake', '10T23:30', '10T23:40'], ['Core', '10T23:40', '11T03:00'], ['Deep', '11T03:00', '11T04:00'], ['Awake', '11T04:00', '11T04:10'],
     ['REM', '11T04:10', '11T06:40'], ['Core', '11T06:00', '11T07:00'], ['Awake', '11T07:00', '11T07:20'], ['Core', '11T14:00', '11T14:30']];
@@ -744,7 +746,7 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   assert.equal((await send({ sleep: 'Core\nFoo', sleepStart: column(1), sleepEnd: column(2) })).statusCode, 400);
   const combined = (await app.inject({ url: api + '/health', headers })).json().pulse;
   assert.deepEqual(combined.filter((item: { date: string }) => item.date === '2027-01-10'),
-    [{ date: '2027-01-10', resting: 61, low: 51, average: 72, high: 138 }]);
+    [{ date: '2027-01-10', resting: 61, low: 55, average: 85, high: 140 }]);
   assert.equal((await app.inject({ method: 'DELETE', url: settings, headers })).statusCode, 204);
   assert.equal((await upload(exportBody)).statusCode, 401);
   assert.equal((await read()).steps, 9100);
