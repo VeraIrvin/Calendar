@@ -39,7 +39,8 @@ export function dailyValues(values: string[], dates: string[], min: number, max:
 
 /**
  * Shortcuts adds up the steps of the watch and the phone, so each device comes as its own list.
- * For every hour the larger count wins: a walk counted by both is taken once, a walk without the watch is kept.
+ * Like Apple Health, the watch is trusted first. The phone replaces it only in an hour when the watch missed most of
+ * the steps, that is when it was not worn; taking the larger count every hour would add up the noise of both devices.
  */
 export function mergeSteps(watch: [values: string[], times: string[]], phone: [values: string[], times: string[]], max: number) {
   const lists = [watch, phone].map(([values, times]) => {
@@ -54,7 +55,8 @@ export function mergeSteps(watch: [values: string[], times: string[]], phone: [v
   const hourly = (rows: { time: string }[]) => rows.some(row => row.time.length > 10 && !row.time.endsWith('T00'));
   if (first.length && second.length && hourly(first) !== hourly(second)) return;
   const slots = new Map<string, number>();
-  for (const { time, value } of [...first, ...second]) slots.set(time, Math.max(slots.get(time) ?? 0, value));
+  for (const { time, value } of first) slots.set(time, value);
+  for (const { time, value } of second) if ((slots.get(time) ?? 0) < value / 2) slots.set(time, value);
   const days = new Map<string, number>();
   for (const [time, value] of slots) days.set(time.slice(0, 10), (days.get(time.slice(0, 10)) ?? 0) + value);
   return withoutCutDay([...days].map(([date, value]) => ({ date, value })));

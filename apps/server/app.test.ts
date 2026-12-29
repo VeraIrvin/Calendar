@@ -726,10 +726,10 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   assert.deepEqual(kept.rows, [{ date: '2027-01-12', steps: 8124 }, { date: '2027-01-13', steps: 5403 }]);
   const hours = (...times: string[]) => times.map(time => time + ':00:00+04:00').join('\n');
   const devices = { steps: '10\n500\n0', days: hours('2027-01-13T10', '2027-01-14T10', '2027-01-14T11'),
-    phone: '480\n700', phoneDays: hours('2027-01-14T10', '2027-01-14T12') };
+    phone: '540\n700', phoneDays: hours('2027-01-14T10', '2027-01-14T12') };
   const merged = await send(devices);
-  assert.equal(merged.json().message, 'Шаги записаны, за 14.01: 1200 (часы 500, телефон 1180).', merged.body);
-  assert.equal((await send({ phone: devices.phone, phoneDays: devices.phoneDays })).json().message, 'Шаги записаны, за 14.01: 1180 (часы 0, телефон 1180).');
+  assert.equal(merged.json().message, 'Шаги записаны, за 14.01: 1200 (часы 500, телефон 1240).', merged.body);
+  assert.equal((await send({ phone: devices.phone, phoneDays: devices.phoneDays })).json().message, 'Шаги записаны, за 14.01: 1240 (часы 0, телефон 1240).');
   assert.equal((await send({ ...devices, steps: '1\n500', days: iso('2027-01-13', '2027-01-14') })).statusCode, 400);
   assert.equal((await send({ phone: '1\n2', phoneDays: '2027-01-14\n2027-01-14' })).statusCode, 400);
   const combined = (await app.inject({ url: api + '/health', headers })).json().pulse;
