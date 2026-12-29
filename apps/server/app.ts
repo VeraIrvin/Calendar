@@ -18,12 +18,12 @@ import { registerEmotions } from './emotions.js';
 import { telegramOwnerRequest } from './telegram-auth.js';
 import { readCycle, registerCycle } from './cycle.js';
 import { picoocEndpoint, registerPicoocIngest, registerWeight } from './weight.js';
-import { healthEndpoint, registerHealthIngest } from './health-steps.js';
+import { healthEndpoint, registerHealthIngest, shortcutEndpoint } from './health-steps.js';
 import { registerHealthDays } from './health-days.js';
 import { registerCalendarSettings, withCalendarMarkers } from './calendar-settings.js';
 
 const prefix = '/calendar/api/v1';
-const deviceIngestRoutes = new Set([prefix + healthEndpoint, prefix + picoocEndpoint]);
+const deviceIngestRoutes = new Set([prefix + healthEndpoint, prefix + shortcutEndpoint, prefix + picoocEndpoint]);
 const cookieName = 'planner_session';
 const sessionSeconds = 30 * 24 * 60 * 60;
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');

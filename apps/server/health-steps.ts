@@ -1,13 +1,16 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
+import type { PoolClient } from 'pg';
 import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 import { day } from '../../packages/domain/calendar.js';
 import { activeGoalOn } from '../../packages/domain/goals.js';
 import { pool, transaction } from './db.js';
+import { dailyValues, sampleShape, saveDailyPulse, shortcutInput } from './health-shortcut.js';
 import { pulseMetric, restingMetric, savePulse, saveResting, saveSleep, sleepMetric } from './health-days.js';
 
 export const healthEndpoint = '/integrations/apple-health/steps';
+export const shortcutEndpoint = '/integrations/apple-health/shortcut';
 const idParams = z.object({ id: z.uuid() });
 const stepCount = z.number().int().min(0).max(2_147_483_647);
 // Apple Health splits overlapping watch and phone samples, so a daily total can be fractional.
@@ -23,6 +26,36 @@ const exportInput = z.object({ data: z.object({
 const directInput = z.object({ days: z.array(z.object({
   date: day, steps: stepCount, measuredAt: z.iso.datetime({ offset: true }),
 }).strict()).min(1).max(366) }).strict();
+
+const bearer = (header?: string) => /^Bearer ([\w-]{43})$/.exec(header?.trim() ?? '')?.[1];
+type StepRow = { date: string; steps: number; measuredAt: string };
+
+async function linkedGoal(client: PoolClient, token: string) {
+  const { rows: [link] } = await client.query<{ id: string; startsOn: string; stopsOn: string | null }>(`
+    SELECT g.id, to_char(g.starts_on,'YYYY-MM-DD') AS "startsOn", to_char(g.stops_on,'YYYY-MM-DD') AS "stopsOn"
+    FROM planner_goal_health_link l JOIN planner_goal g ON g.id=l.goal_id
+    WHERE l.digest=$1 FOR UPDATE OF g
+  `, [digest(token)]);
+  if (!link) return;
+  const { rowCount: authorized } = await client.query(
+    'SELECT 1 FROM planner_goal_health_link WHERE goal_id=$1 AND digest=$2 FOR UPDATE', [link.id, digest(token)]);
+  return authorized ? link : undefined;
+}
+
+async function saveSteps(client: PoolClient, link: { id: string; startsOn: string; stopsOn: string | null }, rows: StepRow[], received: Temporal.Instant) {
+  const applicable = rows.filter(row => activeGoalOn(link, row.date));
+  if (!applicable.length) return 0;
+  const { rowCount } = await client.query(`
+    INSERT INTO planner_goal_health_step(goal_id, recorded_on, steps, measured_at)
+    SELECT $1, days.recorded_on, days.steps, days.measured_at
+    FROM unnest($2::date[], $3::integer[], $4::timestamptz[]) AS days(recorded_on, steps, measured_at)
+    ON CONFLICT (goal_id, recorded_on) DO UPDATE SET steps=EXCLUDED.steps, measured_at=EXCLUDED.measured_at
+    WHERE planner_goal_health_step.measured_at < EXCLUDED.measured_at
+  `, [link.id, applicable.map(row => row.date), applicable.map(row => row.steps), applicable.map(row => row.measuredAt)]);
+  await client.query('UPDATE planner_goal_health_link SET last_sync=greatest(last_sync,$2::timestamptz) WHERE goal_id=$1',
+    [link.id, received.toString()]);
+  return rowCount ?? 0;
+}
 
 export async function registerHealthManagement(app: FastifyInstance) {
   app.post('/goals/:id/apple-health', async (request, reply) => {
@@ -40,7 +73,7 @@ export async function registerHealthManagement(app: FastifyInstance) {
       return true;
     });
     if (!connected) return reply.code(400).send({ message: 'Apple Health подключается к цели с итогом за день.' });
-    return reply.code(201).send({ token, endpoint: '/calendar/api/v1' + healthEndpoint });
+    return reply.code(201).send({ token, endpoint: '/calendar/api/v1' + shortcutEndpoint });
   });
 
   app.delete('/goals/:id/apple-health', async (request, reply) => {
@@ -54,7 +87,7 @@ export async function registerHealthManagement(app: FastifyInstance) {
 export async function registerHealthIngest(app: FastifyInstance) {
   app.post(healthEndpoint, { bodyLimit: 1_048_576 }, async (request, reply) => {
     const received = Temporal.Now.instant();
-    const token = /^Bearer ([\w-]{43})$/.exec(request.headers.authorization ?? '')?.[1];
+    const token = bearer(request.headers.authorization);
     if (!token) return reply.code(401).send({ message: 'Нужен ключ Apple Health.' });
     const direct = directInput.safeParse(request.body);
     const exportData = exportInput.safeParse(request.body);
@@ -90,33 +123,51 @@ export async function registerHealthIngest(app: FastifyInstance) {
     }
 
     const processed = await transaction(async client => {
-      const { rows: [link] } = await client.query<{ id: string; startsOn: string; stopsOn: string | null }>(`
-        SELECT g.id, to_char(g.starts_on,'YYYY-MM-DD') AS "startsOn", to_char(g.stops_on,'YYYY-MM-DD') AS "stopsOn"
-        FROM planner_goal_health_link l JOIN planner_goal g ON g.id=l.goal_id
-        WHERE l.digest=$1 FOR UPDATE OF g
-      `, [digest(token)]);
+      const link = await linkedGoal(client, token);
       if (!link) return null;
-      const { rowCount: authorized } = await client.query(
-        'SELECT 1 FROM planner_goal_health_link WHERE goal_id=$1 AND digest=$2 FOR UPDATE', [link.id, digest(token)]);
-      if (!authorized) return null;
       let saved = 0;
       if (sleep?.success) saved += await saveSleep(client, sleep.data, received);
       if (pulse?.success) saved += await savePulse(client, pulse.data, received);
       if (resting?.success) saved += await saveResting(client, resting.data, received);
-      const applicable = rows.filter(row => activeGoalOn(link, row.date));
-      if (!applicable.length) return saved;
-      const { rowCount } = await client.query(`
-        INSERT INTO planner_goal_health_step(goal_id, recorded_on, steps, measured_at)
-        SELECT $1, days.recorded_on, days.steps, days.measured_at
-        FROM unnest($2::date[], $3::integer[], $4::timestamptz[]) AS days(recorded_on, steps, measured_at)
-        ON CONFLICT (goal_id, recorded_on) DO UPDATE SET steps=EXCLUDED.steps, measured_at=EXCLUDED.measured_at
-        WHERE planner_goal_health_step.measured_at < EXCLUDED.measured_at
-      `, [link.id, applicable.map(row => row.date), applicable.map(row => row.steps), applicable.map(row => row.measuredAt)]);
-      await client.query('UPDATE planner_goal_health_link SET last_sync=greatest(last_sync,$2::timestamptz) WHERE goal_id=$1',
-        [link.id, received.toString()]);
-      return saved + (rowCount ?? 0);
+      return saved + await saveSteps(client, link, rows, received);
     });
     if (processed === null) return reply.code(401).send({ message: 'Ключ Apple Health недействителен.' });
     return { processed };
+  });
+
+  // Answers are read by a person: the last action of the shortcut shows them on the phone.
+  app.post(shortcutEndpoint, { bodyLimit: 262_144 }, async (request, reply) => {
+    const received = Temporal.Now.instant();
+    const token = bearer(request.headers.authorization);
+    if (!token) return reply.code(401).send({ message: 'Нет ключа. Проверь заголовок Authorization.' });
+    const input = shortcutInput.safeParse(request.body);
+    if (!input.success) return reply.code(400).send({ message: 'Не удалось прочитать данные. Проверь поля steps и days.' });
+    const { data } = input;
+    const steps = dailyValues(data.steps, data.days, 0, 200_000);
+    const pulse = dailyValues(data.pulse, data.pulseDays, 20, 300);
+    const resting = dailyValues(data.resting, data.restingDays, 20, 300);
+    if (!steps || !pulse || !resting) {
+      request.log.warn({ shapes: Object.fromEntries(Object.entries(data).map(([name, values]) => [name, sampleShape(values)])) },
+        'Apple Health shortcut rejected');
+    }
+    const saved = await transaction(async client => {
+      const link = await linkedGoal(client, token);
+      if (!link) return false;
+      if (steps?.length) {
+        await saveSteps(client, link, steps.map(row => ({ date: row.date, steps: row.value, measuredAt: received.toString() })), received);
+      }
+      if (pulse) await saveDailyPulse(client, 'average', pulse, received);
+      if (resting) await saveDailyPulse(client, 'resting', resting, received);
+      return true;
+    });
+    if (!saved) return reply.code(401).send({ message: 'Ключ не подходит. Возьми новый в настройках планера.' });
+    const last = steps?.at(-1);
+    const [, month, date] = last?.date.split('-') ?? [];
+    const report = [
+      !steps ? 'Шаги не прочитались' : last ? `Шаги записаны, за ${date}.${month}: ${last.value}` : 'Шагов в выгрузке нет',
+      !pulse ? 'Пульс не прочитался' : pulse.length && 'Пульс записан',
+      !resting ? 'Пульс в покое не прочитался' : resting.length && 'Пульс в покое записан',
+    ].filter(Boolean).join('. ') + '.';
+    return reply.code(steps?.length || pulse?.length || resting?.length ? 200 : 400).send({ message: report });
   });
 }

@@ -644,7 +644,8 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   const settings = api + '/goals/' + goalId + '/apple-health';
   const setup = await app.inject({ method: 'POST', url: settings, headers, payload: {} });
   assert.equal(setup.statusCode, 201, setup.body);
-  const { endpoint, token } = setup.json();
+  const { endpoint: shortcut, token } = setup.json();
+  const endpoint = api + '/integrations/apple-health/steps';
   const upload = (payload: object, key = token) => app.inject({ method: 'POST', url: endpoint,
     headers: key ? { authorization: 'Bearer ' + key } : {}, payload });
   const day = { date: '2027-01-09', steps: 8000, measuredAt: '2027-01-09T15:00:00Z' };
@@ -712,6 +713,20 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   const health = (await app.inject({ url: api + '/health', headers })).json();
   assert.deepEqual(health.pulse.filter((item: { date: string }) => item.date === '2027-01-10'),
     [{ date: '2027-01-10', resting: 61, low: 51, average: 75, high: 138 }]);
+  const send = (payload: object, key = token) => app.inject({ method: 'POST', url: shortcut, headers: { authorization: 'Bearer ' + key }, payload });
+  const iso = (...dates: string[]) => dates.map(date => date + 'T00:00:00+04:00').join('\n');
+  assert.equal((await send({ steps: '1', days: iso('2027-01-12') }, 'a'.repeat(43))).statusCode, 401);
+  assert.equal((await send({ steps: '1\n2', days: iso('2027-01-12') })).statusCode, 400);
+  const daily = await send({ steps: '300\n8\u00a0124\n5402,7', days: iso('2027-01-11', '2027-01-12', '2027-01-13'),
+    pulse: '60\n71,532', pulseDays: iso('2027-01-09', '2027-01-10'), resting: 'x', restingDays: iso('2027-01-10') });
+  assert.equal(daily.statusCode, 200, daily.body);
+  assert.equal(daily.json().message, 'Шаги записаны, за 13.01: 5403. Пульс записан. Пульс в покое не прочитался.');
+  const kept = await pool.query(`SELECT to_char(recorded_on,'YYYY-MM-DD') AS date, steps FROM planner_goal_health_step
+    WHERE goal_id=$1 AND recorded_on BETWEEN '2027-01-11' AND '2027-01-13' ORDER BY 1`, [goalId]);
+  assert.deepEqual(kept.rows, [{ date: '2027-01-12', steps: 8124 }, { date: '2027-01-13', steps: 5403 }]);
+  const combined = (await app.inject({ url: api + '/health', headers })).json().pulse;
+  assert.deepEqual(combined.filter((item: { date: string }) => item.date === '2027-01-10'),
+    [{ date: '2027-01-10', resting: 61, low: 51, average: 72, high: 138 }]);
   assert.equal((await app.inject({ method: 'DELETE', url: settings, headers })).statusCode, 204);
   assert.equal((await upload(exportBody)).statusCode, 401);
   assert.equal((await read()).steps, 9100);
