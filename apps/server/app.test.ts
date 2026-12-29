@@ -724,6 +724,14 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   const kept = await pool.query(`SELECT to_char(recorded_on,'YYYY-MM-DD') AS date, steps FROM planner_goal_health_step
     WHERE goal_id=$1 AND recorded_on BETWEEN '2027-01-11' AND '2027-01-13' ORDER BY 1`, [goalId]);
   assert.deepEqual(kept.rows, [{ date: '2027-01-12', steps: 8124 }, { date: '2027-01-13', steps: 5403 }]);
+  const hours = (...times: string[]) => times.map(time => time + ':00:00+04:00').join('\n');
+  const devices = { steps: '10\n500\n0', days: hours('2027-01-13T10', '2027-01-14T10', '2027-01-14T11'),
+    phone: '480\n700', phoneDays: hours('2027-01-14T10', '2027-01-14T12') };
+  const merged = await send(devices);
+  assert.equal(merged.json().message, 'Шаги записаны, за 14.01: 1200.', merged.body);
+  assert.equal((await send({ phone: devices.phone, phoneDays: devices.phoneDays })).json().message, 'Шаги записаны, за 14.01: 1180.');
+  assert.equal((await send({ ...devices, steps: '1\n500', days: iso('2027-01-13', '2027-01-14') })).statusCode, 400);
+  assert.equal((await send({ phone: '1\n2', phoneDays: '2027-01-14\n2027-01-14' })).statusCode, 400);
   const combined = (await app.inject({ url: api + '/health', headers })).json().pulse;
   assert.deepEqual(combined.filter((item: { date: string }) => item.date === '2027-01-10'),
     [{ date: '2027-01-10', resting: 61, low: 51, average: 72, high: 138 }]);

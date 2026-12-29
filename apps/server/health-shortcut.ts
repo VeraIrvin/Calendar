@@ -10,7 +10,7 @@ const lines = z.union([cell, z.array(cell).max(400)]).optional().transform(value
 
 /** Daily totals sent by the iPhone Shortcuts app: values and their dates come as parallel lists. */
 export const shortcutInput = z.object({
-  steps: lines, days: lines, pulse: lines, pulseDays: lines, resting: lines, restingDays: lines,
+  steps: lines, days: lines, phone: lines, phoneDays: lines, pulse: lines, pulseDays: lines, resting: lines, restingDays: lines,
 });
 
 /** "8 124", "8,124", "8124,5" and "8124.5 count" depend on the region and the unit shown on the phone. */
@@ -25,13 +25,39 @@ export function sampleNumber(text: string, max: number) {
   return Math.round(Number(digits.replace(',', '.')));
 }
 
+// "In the last 7 days" counts from the current minute, so the oldest day can be cut and is left out.
+const withoutCutDay = (rows: { date: string; value: number }[]) =>
+  rows.sort((a, b) => a.date.localeCompare(b.date)).slice(rows.length > 1 ? 1 : 0);
+
 export function dailyValues(values: string[], dates: string[], min: number, max: number) {
   if (values.length !== dates.length) return;
   const rows = values.map((value, index) => ({ date: dates[index].slice(0, 10), value: sampleNumber(value, max) }));
   if (rows.some(row => !day.safeParse(row.date).success || !(row.value >= min && row.value <= max))) return;
   if (new Set(rows.map(row => row.date)).size !== rows.length) return;
-  // "In the last 7 days" counts from the current minute, so the oldest day can be cut and is left out.
-  return rows.sort((a, b) => a.date.localeCompare(b.date)).slice(rows.length > 1 ? 1 : 0);
+  return withoutCutDay(rows);
+}
+
+/**
+ * Shortcuts adds up the steps of the watch and the phone, so each device comes as its own list.
+ * For every hour the larger count wins: a walk counted by both is taken once, a walk without the watch is kept.
+ */
+export function mergeSteps(watch: [values: string[], times: string[]], phone: [values: string[], times: string[]], max: number) {
+  const lists = [watch, phone].map(([values, times]) => {
+    const rows = values.map((value, index) => ({ time: (times[index] ?? '').slice(0, 13), value: sampleNumber(value, max) }));
+    const valid = values.length === times.length && new Set(rows.map(row => row.time)).size === rows.length && rows.every(row =>
+      /^\d{4}-\d{2}-\d{2}(T\d{2})?$/.test(row.time) && day.safeParse(row.time.slice(0, 10)).success && row.value >= 0 && row.value <= max);
+    return valid ? rows : undefined;
+  });
+  const [first, second] = lists;
+  if (!first || !second) return;
+  // A daily total next to hourly ones would be counted twice.
+  const hourly = (rows: { time: string }[]) => rows.some(row => row.time.length > 10 && !row.time.endsWith('T00'));
+  if (first.length && second.length && hourly(first) !== hourly(second)) return;
+  const slots = new Map<string, number>();
+  for (const { time, value } of [...first, ...second]) slots.set(time, Math.max(slots.get(time) ?? 0, value));
+  const days = new Map<string, number>();
+  for (const [time, value] of slots) days.set(time.slice(0, 10), (days.get(time.slice(0, 10)) ?? 0) + value);
+  return withoutCutDay([...days].map(([date, value]) => ({ date, value })));
 }
 
 /** Digits and letters are masked, so the log shows the format of a refused value but not the value. */

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { day } from '../../packages/domain/calendar.js';
 import { activeGoalOn } from '../../packages/domain/goals.js';
 import { pool, transaction } from './db.js';
-import { dailyValues, sampleShape, saveDailyPulse, shortcutInput } from './health-shortcut.js';
+import { dailyValues, mergeSteps, sampleShape, saveDailyPulse, shortcutInput } from './health-shortcut.js';
 import { pulseMetric, restingMetric, savePulse, saveResting, saveSleep, sleepMetric } from './health-days.js';
 
 export const healthEndpoint = '/integrations/apple-health/steps';
@@ -143,7 +143,7 @@ export async function registerHealthIngest(app: FastifyInstance) {
     const input = shortcutInput.safeParse(request.body);
     if (!input.success) return reply.code(400).send({ message: 'Не удалось прочитать данные. Проверь поля steps и days.' });
     const { data } = input;
-    const steps = dailyValues(data.steps, data.days, 0, 200_000);
+    const steps = mergeSteps([data.steps, data.days], [data.phone, data.phoneDays], 200_000);
     const pulse = dailyValues(data.pulse, data.pulseDays, 20, 300);
     const resting = dailyValues(data.resting, data.restingDays, 20, 300);
     if (!steps || !pulse || !resting) {
@@ -164,7 +164,7 @@ export async function registerHealthIngest(app: FastifyInstance) {
     const last = steps?.at(-1);
     const [, month, date] = last?.date.split('-') ?? [];
     const report = [
-      !steps ? 'Шаги не прочитались' : last ? `Шаги записаны, за ${date}.${month}: ${last.value}` : 'Шагов в выгрузке нет',
+      !steps ? 'Шаги не прочитались. Проверь, что у часов и телефона одинаковый Group by, а в датах включено время' : last ? `Шаги записаны, за ${date}.${month}: ${last.value}` : 'Шагов в выгрузке нет',
       !pulse ? 'Пульс не прочитался' : pulse.length && 'Пульс записан',
       !resting ? 'Пульс в покое не прочитался' : resting.length && 'Пульс в покое записан',
     ].filter(Boolean).join('. ') + '.';
