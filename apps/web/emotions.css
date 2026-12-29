@@ -14,9 +14,8 @@
 .emotion-table td { padding: 0; }
 .emotion-cell {
   position: relative; display: flex; width: 100%; aspect-ratio: 1; overflow: hidden; padding: 0;
-  border: 1px solid transparent; border-radius: 4px; background: #eef0ef;
+  border: 1px solid transparent; border-radius: 4px; background: #eef0ef; background-origin: border-box;
 }
-.emotion-cell > span { flex: 1; }
 .emotion-cell.noted::after {
   content: ''; position: absolute; top: 0; right: 0; width: 36%; aspect-ratio: 1;
   background: #263a31; clip-path: polygon(0 0, 100% 0, 100% 100%);

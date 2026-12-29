@@ -7,6 +7,10 @@ import { api, ApiError, description } from './api.js';
 import { EmotionEditor } from './emotion-editor.js';
 import { TrackerYearGrid, TrackerYearNav } from './year-grid.js';
 
+// A background paints in every engine; child stripes get zero height in the older WebKit used by Telegram on a Mac.
+const stripes = (colors: string[]) => colors.length ? `linear-gradient(to right, ${colors.map((color, index) =>
+  `${color} ${index / colors.length * 100}% ${(index + 1) / colors.length * 100}%`).join(', ')})` : undefined;
+
 export function EmotionsBlock({ initialYear, current, unauthorized, openDate, onSaved }: {
   initialYear: number; current: Temporal.PlainDate; unauthorized: () => void;
   openDate?: string; onSaved?: () => void;
@@ -72,9 +76,7 @@ export function EmotionsBlock({ initialYear, current, unauthorized, openDate, on
       const noted = Boolean(days?.[key]?.note);
       const label = [dateLabel, groups.map(group => group.label).join(', '), noted && 'есть заметка'].filter(Boolean).join(' · ');
       return <button type="button" className={noted ? 'emotion-cell noted' : 'emotion-cell'} aria-current={key === currentKey ? 'date' : undefined}
-        aria-label={label} title={label} disabled={!days} onClick={() => open(key)}>
-        {groups.map(group => <span key={group.id} style={{ backgroundColor: group.color }} />)}
-      </button>;
+        aria-label={label} title={label} disabled={!days} style={{ backgroundImage: stripes(groups.map(group => group.color)) }} onClick={() => open(key)} />;
     }} />
     <ul className="emotion-legend" aria-label="Настроения за год">
       {moods.map(mood => <li key={mood.id}><i style={{ backgroundColor: mood.color }} />{mood.label} <strong>{counts[mood.id]}</strong></li>)}
