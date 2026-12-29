@@ -62,11 +62,12 @@
   position: absolute; bottom: 0; height: 100%; left: calc(50% - 3px); width: 7px;
   border-left: 3px solid #598865; border-radius: 45% 0 0 26%; transform: rotate(4deg); transform-origin: bottom;
 }
+/* Each leaf grows from the middle of the 3px stem: its sharp corner is both the anchor and the turning point. */
 .garden-stalk::before, .garden-stalk i {
-  content: ''; position: absolute; top: 55%; left: -17px; width: clamp(10px, 1.7vw, 20px); height: 8px;
-  background: #75a481; border-radius: 100% 0 100% 0; transform: rotate(53deg);
+  content: ''; position: absolute; bottom: 34%; right: calc(100% + 1.5px); width: clamp(10px, 1.6vw, 19px); aspect-ratio: 1.75;
+  background: #75a481; border-radius: 0 100% 0 100%; transform: rotate(8deg); transform-origin: 100% 100%;
 }
-.garden-stalk i { top: 48%; left: -1px; transform: rotate(33deg); }
+.garden-stalk i { right: auto; bottom: 43%; left: -1.5px; border-radius: 100% 0 100% 0; transform: rotate(-10deg); transform-origin: 0 100%; }
 .garden-bloom { position: absolute; top: 0; left: 50%; width: 0; height: 0; transform: rotate(-10deg); }
 .garden-bloom > i {
   position: absolute; width: var(--petal-size); height: calc(var(--petal-size) * 1.05);
@@ -95,7 +96,6 @@
   .garden-stage { grid-template-columns: 28px minmax(0, 1fr) 28px; gap: 3px; }
   .garden-actions { margin-inline: 31px; }
   .garden-plot { border-radius: 14px; }
-  .garden-stalk::before { left: -11px; }
   .garden-weekday { min-height: 48px; }
 }
 @media (prefers-reduced-motion: reduce) {
