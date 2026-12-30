@@ -6,4 +6,4 @@ export type Todo = { id: string; title: string; createdAt: string; doneAt: strin
 /** Open items first, newest on top. Finished ones go below, the latest finished first. */
 export const sortTodos = (items: Todo[]) => [...items].sort((a, b) =>
   Number(!!a.doneAt) - Number(!!b.doneAt) ||
-  (b.doneAt ?? b.createdAt).localeCompare(a.doneAt ?? a.createdAt) || a.id.localeCompare(b.id));
+  (b.doneAt ?? b.createdAt).localeCompare(a.doneAt ?? a.createdAt));

@@ -65,7 +65,12 @@ jobs:
             '
           )
           test "$result" = 42
-          npm test
+          if ! npm test > .local/test.log 2>&1; then
+            cat .local/test.log
+            grep -E '^\s*✖|Error' .local/test.log | sort -u | head -8 | sed 's/^ */::error::/'
+            exit 1
+          fi
+          tail -9 .local/test.log
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
