@@ -327,6 +327,8 @@ const migrations = [`
     last_sent_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now()
   );
+`, `
+  ALTER TABLE planner_sleep ADD COLUMN naps jsonb NOT NULL DEFAULT '[]';
 `];
 
 export async function migrate() {

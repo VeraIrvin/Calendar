@@ -697,7 +697,7 @@ test('Apple Health imports only authorized daily step totals and preserves manua
   assert.equal((await app.inject({ url: api + '/health' })).statusCode, 401);
   const both = await upload({ data: { metrics: [stepMetric, sleepMetric(night)] } });
   assert.equal(both.json().processed, 2, both.body);
-  const stored = [{ date: '2027-01-10', asleep: 450, core: 255, deep: 75, rem: 120, awake: 12, start: '23:40', end: '07:22' }];
+  const stored = [{ date: '2027-01-10', asleep: 450, core: 255, deep: 75, rem: 120, awake: 12, start: '23:40', end: '07:22', naps: [] }];
   assert.deepEqual(await readSleep(), stored);
   const cut = { ...night, totalSleep: 7.2, sleepStart: '2027-01-10 00:00:00 +0400' };
   assert.equal((await upload({ data: { metrics: [sleepMetric(cut)] } })).json().processed, 0);
@@ -740,10 +740,11 @@ test('Apple Health imports only authorized daily step totals and preserves manua
     ['REM', '11T04:10', '11T06:40'], ['Core', '11T06:00', '11T07:00'], ['Awake', '11T07:00', '11T07:20'], ['Core', '11T14:00', '11T14:30']];
   const column = (index: number) => parts.map(part => index ? `2027-01-${part[index]}:00+04:00` : part[0]).join('\n');
   const slept = await send({ sleep: column(0), sleepStart: column(1), sleepEnd: column(2) });
-  assert.equal(slept.json().message, 'Шагов в выгрузке нет. Сон записан, за 11.01: 7 ч 10 мин.', slept.body);
+  assert.equal(slept.json().message, 'Шагов в выгрузке нет. Сон записан, за 11.01: 7 ч 40 мин.', slept.body);
   const lastNight = (await app.inject({ url: api + '/health', headers })).json().nights;
   assert.deepEqual(lastNight.filter((item: { date: string }) => ['2027-01-09', '2027-01-11'].includes(item.date)),
-    [{ date: '2027-01-11', asleep: 430, core: 220, deep: 60, rem: 150, awake: 10, start: '23:40', end: '07:00' }]);
+    [{ date: '2027-01-11', asleep: 460, core: 220, deep: 60, rem: 150, awake: 10, start: '23:40', end: '07:00',
+      naps: [{ asleep: 30, start: '14:00', end: '14:30' }] }]);
   assert.equal((await send({ sleep: 'Core\nFoo', sleepStart: column(1), sleepEnd: column(2) })).statusCode, 400);
   const combined = (await app.inject({ url: api + '/health', headers })).json().pulse;
   assert.deepEqual(combined.filter((item: { date: string }) => item.date === '2027-01-10'),

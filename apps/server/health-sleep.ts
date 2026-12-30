@@ -1,7 +1,9 @@
 import { Temporal } from '@js-temporal/polyfill';
+import type { Nap } from '../../packages/domain/health.js';
 
 export type Night = {
   day: string; asleep: number; core: number; deep: number; rem: number; awake: number; startedAt: string; endedAt: string;
+  naps?: Nap[];
 };
 type Phase = 'core' | 'deep' | 'rem' | 'awake' | 'asleep' | 'bed';
 type Piece = { phase: Phase; start: Temporal.PlainDateTime; end: Temporal.PlainDateTime };
@@ -21,7 +23,7 @@ function wallClock(text = '') {
   try { return time ? Temporal.PlainDateTime.from(time) : undefined; } catch { return; }
 }
 
-/** Joins the pieces of sleep from Apple Health into nights filed under the day of waking up. */
+/** Joins the pieces of sleep from Apple Health into days: the longest sleep is the night, the others are naps. */
 export function sleepNights(labels: string[], starts: string[], ends: string[]): Night[] | undefined {
   if (labels.length !== starts.length || labels.length !== ends.length) return;
   const pieces: Piece[] = [];
@@ -45,7 +47,7 @@ export function sleepNights(labels: string[], starts: string[], ends: string[]):
     last = piece.end;
   }
 
-  const nights = new Map<string, Night>();
+  const days = new Map<string, Night[]>();
   for (const session of sessions) {
     const first = session.findIndex(piece => piece.phase !== 'awake');
     if (first < 0) continue;
@@ -55,12 +57,17 @@ export function sleepNights(labels: string[], starts: string[], ends: string[]):
     const end = night.at(-1)!.end;
     const day = end.toPlainDate().toString();
     const asleep = total('core', 'deep', 'rem', 'asleep');
-    // A nap does not replace the night of the same day.
-    if (!asleep || asleep > 1440 || asleep <= (nights.get(day)?.asleep ?? 0)) continue;
-    nights.set(day, { day, asleep, core: total('core'), deep: total('deep'), rem: total('rem'), awake: total('awake'),
-      startedAt: night[0].start.toString(), endedAt: end.toString() });
+    if (!asleep || asleep > 1440) continue;
+    days.set(day, [...days.get(day) ?? [], { day, asleep, core: total('core'), deep: total('deep'), rem: total('rem'), awake: total('awake'),
+      startedAt: night[0].start.toString(), endedAt: end.toString() }]);
   }
+  const nights = [...days.values()].map((sleeps): Night => {
+    const night = sleeps.reduce((longest, sleep) => sleep.asleep > longest.asleep ? sleep : longest);
+    const naps = sleeps.filter(sleep => sleep !== night)
+      .map(({ asleep, startedAt, endedAt }) => ({ asleep, start: startedAt.slice(11, 16), end: endedAt.slice(11, 16) }));
+    return { ...night, asleep: naps.reduce((sum, nap) => sum + nap.asleep, night.asleep), naps };
+  }).filter(night => night.asleep <= 1440);
   // The period counts from the current minute, so the oldest night can be cut and is left out.
-  const known = [...nights.values()].sort((a, b) => a.day.localeCompare(b.day));
+  const known = nights.sort((a, b) => a.day.localeCompare(b.day));
   return known.slice(known.length > 1 ? 1 : 0);
 }

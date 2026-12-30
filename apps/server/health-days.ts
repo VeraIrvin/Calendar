@@ -35,12 +35,13 @@ const minutes = (value: number) => Math.round(value * 60);
 export async function saveNight(client: PoolClient, night: Night, received: Temporal.Instant) {
   // The next day's export can cut a night at midnight, so a shorter version never replaces a longer one.
   const { rowCount } = await client.query(`
-    INSERT INTO planner_sleep(day, asleep, core, deep, rem, awake, started_at, ended_at, updated_at)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+    INSERT INTO planner_sleep(day, asleep, core, deep, rem, awake, started_at, ended_at, updated_at, naps)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
     ON CONFLICT (day) DO UPDATE SET asleep=EXCLUDED.asleep, core=EXCLUDED.core, deep=EXCLUDED.deep, rem=EXCLUDED.rem,
-      awake=EXCLUDED.awake, started_at=EXCLUDED.started_at, ended_at=EXCLUDED.ended_at, updated_at=EXCLUDED.updated_at
+      awake=EXCLUDED.awake, started_at=EXCLUDED.started_at, ended_at=EXCLUDED.ended_at, updated_at=EXCLUDED.updated_at, naps=EXCLUDED.naps
     WHERE planner_sleep.asleep <= EXCLUDED.asleep
-  `, [night.day, night.asleep, night.core, night.deep, night.rem, night.awake, night.startedAt, night.endedAt, received.toString()]);
+  `, [night.day, night.asleep, night.core, night.deep, night.rem, night.awake, night.startedAt, night.endedAt, received.toString(),
+    JSON.stringify(night.naps ?? [])]);
   return rowCount ?? 0;
 }
 
@@ -82,7 +83,7 @@ export async function registerHealthDays(app: FastifyInstance, currentDay: () =>
     const today = currentDay().toString();
     const { rows: nights } = await pool.query<SleepNight>(`
       SELECT to_char(day,'YYYY-MM-DD') AS date, asleep, core, deep, rem, awake,
-        to_char(started_at,'HH24:MI') AS start, to_char(ended_at,'HH24:MI') AS "end"
+        to_char(started_at,'HH24:MI') AS start, to_char(ended_at,'HH24:MI') AS "end", naps
       FROM planner_sleep WHERE day > $1::date - 366 ORDER BY day
     `, [today]);
     const { rows: pulse } = await pool.query<PulseDay>(`

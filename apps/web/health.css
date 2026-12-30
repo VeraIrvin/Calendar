@@ -34,6 +34,7 @@ button.health-icon[aria-expanded=true] { color: #fff; background: var(--icon); }
 .health-sleep .sleep-core { background: #6f78d6; }
 .health-sleep .sleep-rem { background: #58b3d8; }
 .health-sleep .sleep-awake { background: #f0a26b; }
+.health-sleep .sleep-nap { background: #b79be0; }
 .health-chart { position: relative; height: 215px; margin-top: auto; padding: 20px 14px 32px 42px; border-radius: 18px; background: #fafafd; }
 .health-lines { position: absolute; inset: 20px 14px 32px 42px; }
 .health-lines span { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid #e4e5ef; color: #66677f; font-size: 12px; line-height: 0; text-indent: -32px; white-space: nowrap; }

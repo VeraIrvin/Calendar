@@ -20,10 +20,10 @@ function summary(title: string, from: string, until: string, days: { date: strin
 
 async function sleep(from: string, until: string) {
   const { rows } = await pool.query<SleepNight>(`
-    SELECT to_char(day,'YYYY-MM-DD') AS date, asleep, core, deep, rem, awake, to_char(started_at,'HH24:MI') AS start, to_char(ended_at,'HH24:MI') AS "end"
+    SELECT to_char(day,'YYYY-MM-DD') AS date, asleep, core, deep, rem, awake, to_char(started_at,'HH24:MI') AS start, to_char(ended_at,'HH24:MI') AS "end", naps
     FROM planner_sleep WHERE day BETWEEN $1 AND $2 ORDER BY day`, [from, until]);
   return summary('😴 Сон', from, until, rows.map(night => ({
-    date: night.date, value: night.asleep, text: `${duration(night.asleep)} (${night.start}–${night.end})`,
+    date: night.date, value: night.asleep, text: `${duration(night.asleep)} (${[night, ...night.naps].map(item => `${item.start}–${item.end}`).join(' и ')})`,
   })), value => duration(Math.round(value)));
 }
 

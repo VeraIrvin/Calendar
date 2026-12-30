@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { HeartPulse, MoonStar } from 'lucide-react';
 import { Temporal } from '@js-temporal/polyfill';
-import { average, duration } from '../../packages/domain/health.js';
+import { average, duration, napMinutes } from '../../packages/domain/health.js';
 import type { PulseDay, SleepNight } from '../../packages/domain/health.js';
 import { api, ApiError, description } from './api.js';
 import './health.css';
@@ -86,25 +86,30 @@ function Card({ kind, title, note, icon, panel, summary, chart, open, toggle, pe
 function SleepCard({ nights, current, ...toggle }: Toggle & { nights: SleepNight[]; current: Temporal.PlainDate }) {
   const [period, setPeriod] = useState<Period>('week');
   const last = nights.at(-1);
+  const nap = last ? napMinutes(last) : 0;
   const known = last ? phases.filter(phase => last[phase.key] > 0) : [];
   const bars = slots(period, current).map((slot): Bar => {
-    const minutes = average(nights.filter(night => night.date.startsWith(slot.key)).map(night => night.asleep));
-    return { ...slot, low: 0, high: (minutes ?? 0) / 60, details: minutes === null ? [] : [duration(minutes)] };
+    const found = nights.filter(night => night.date.startsWith(slot.key));
+    const minutes = average(found.map(night => night.asleep));
+    const nap = found.length === 1 && period !== 'year' && napMinutes(found[0]);
+    return { ...slot, low: 0, high: (minutes ?? 0) / 60, details: minutes === null ? [] : [duration(minutes), ...(nap ? ['днём ' + duration(nap)] : [])] };
   });
   const first = slots(period, current)[0].key;
   const mean = average(nights.filter(night => night.date >= first).map(night => night.asleep));
   return <Card {...toggle} period={period} choose={setPeriod} kind="sleep" title="Сон" icon={<MoonStar size={20} aria-hidden="true" />}
-    note={!last || last.date === current.toString() ? 'Сегодня ночью' : 'Ночь на ' + dayLabel(last.date)}
+    note={nap ? 'Ночью и днём' + (last!.date === current.toString() ? ', сегодня' : ', ' + dayLabel(last!.date))
+      : !last || last.date === current.toString() ? 'Сегодня ночью' : 'Ночь на ' + dayLabel(last.date)}
     panel={last ? <>
       <strong>{duration(last.asleep)}</strong>
-      <p>{last.start} — {last.end}</p>
-      {known.some(phase => phase.key !== 'awake') && <>
+      <p>{[last, ...last.naps].map(item => `${item.start} — ${item.end}`).join(' и ')}</p>
+      {(nap > 0 || known.some(phase => phase.key !== 'awake')) && <>
         <div className="sleep-phases" aria-hidden="true">
           {known.map(phase => <i key={phase.key} className={'sleep-' + phase.key} style={{ flexGrow: last[phase.key] }} />)}
+          {nap > 0 && <i className="sleep-nap" style={{ flexGrow: nap }} />}
         </div>
         <ul>{known.map(phase => <li key={phase.key}>
           <i className={'sleep-' + phase.key} />{phase.label}<b>{duration(last[phase.key])}</b>
-        </li>)}</ul>
+        </li>)}{nap > 0 && <li><i className="sleep-nap" />Днём<b>{duration(nap)}</b></li>}</ul>
       </>}
     </> : <p>Здесь появится первая ночь, проведённая в часах.</p>}
     summary={mean === null ? 'За этот период записей нет' : 'В среднем ' + duration(mean)}
