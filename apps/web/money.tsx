@@ -343,7 +343,7 @@ export function MoneyBlock({ start, current, revision, unauthorized, goToCurrent
           if (start.year === current.year) setSelected(current.with({ day: 1 }));
           else goToCurrentYear();
         }} />
-      <MonthlySavings months={goal.months} month={currentMonth} unit={unit} />
+      <MonthlySavings months={goal.months} month={month} unit={unit} />
     </div>
     {(writeError || loadError) && <p className="error" role="alert">{writeError || loadError}</p>}
   </section>;
