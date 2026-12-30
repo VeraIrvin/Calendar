@@ -1,17 +1,19 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 import { sameLetters } from './telegram-spaces.js';
+import { todoTitle } from '../../packages/domain/todo.js';
 import { day, emojiInput, time, today, zone } from '../../packages/domain/calendar.js';
 
 export const metrics = ['steps', 'sleep', 'pulse', 'weight', 'habits', 'emotions', 'goals'] as const;
 export type Metric = typeof metrics[number];
 const optional = <T extends z.ZodType>(schema: T) => schema.nullish().transform(value => value ?? null);
 const draftSchema = z.object({
-  intent: z.enum(['agenda', 'find_event', 'create_event', 'move_event', 'cancel_event', 'care', 'care_morning', 'care_evening', 'tracker', 'mark_habit', 'talk']),
+  intent: z.enum(['agenda', 'find_event', 'create_event', 'move_event', 'cancel_event', 'care', 'care_morning', 'care_evening', 'tracker', 'mark_habit', 'todo', 'talk']),
   title: optional(z.string().trim().min(1).max(120)),
   date: optional(day),
   until: day.nullish(),
   metrics: z.array(z.enum(metrics)).nullish(),
+  todos: z.array(todoTitle).max(20).nullish(),
   time: optional(time),
   newDate: optional(day),
   newTime: optional(time),
@@ -57,11 +59,14 @@ create_event, move_event, cancel_event — добавить, перенести,
 care — вопрос о плане домашнего ухода за лицом на день: чем мазаться, какие баночки, кислоты сегодня или ретиналь. care_morning — если прямо спрашивают про утренний уход, care_evening — про вечерний. Время суток сам не угадывай. date — день, без даты today. Сервер пришлёт картинку с баночками. Если картинки мало для ответа, добавь короткий ответ в reply. Запись к косметологу — событие, а не care.
 tracker — показать её данные за date или за период от date до until. metrics — список из: steps (шаги), sleep (сон), pulse (пульс), weight (вес), habits (привычки, отметки), emotions (эмоции, настроение), goals (накопления и другие цели года). «как я спала?» — sleep за today.
 mark_habit — она сообщает, что сделала привычку, или просит её отметить: «сделала цигун», «отметь медикьюб». title — название привычки, бренды латиницей: медикьюб → Medicube. date — день. Если фраза с будущей датой или временем, это create_event.
+todo — её список мелких дел без даты, отдельный от календаря: «запиши в список купить батарейки», «не забыть ответить Ане», «надо бы разобрать шкаф», «напомни купить молоко» без даты и времени. todos — массив записей, каждое дело отдельно: «в список батарейки и молоко» → ["Батарейки","Молоко"]. Пиши её словами, с заглавной буквы, без слов-команд и точки в конце, глагол сохраняй: «Купить батарейки». Если просит показать список («что у меня в списке дел?»), todos = []. Если просит записать, но не сказала что, задай question.
+Если названы дата или время («завтра купить батарейки»), это create_event, кроме случая, когда она прямо говорит про список: тогда todo, а дату оставь в тексте записи. Отметить или удалить дело из списка бот не умеет, это делается в самом списке: ответь так через talk.
 talk — всё остальное: приветствие, благодарность, совет, вопрос о средствах и их сочетании, общий вопрос, просьба, которую бот не умеет выполнять. Ответ целиком пиши в reply.
 
-reply — для talk обязателен. Пиши на «ты», тепло и по делу, одно-четыре коротких предложения, без разметки. Сразу отвечай на вопрос, а не перечисляй, что умеет бот. О своих возможностях рассказывай, только если об этом спросили: календарь, поиск событий, уход за лицом, данные трекера, отметки привычек, месячные, ответы на вопросы.
+reply — для talk обязателен. Пиши на «ты», тепло и по делу, одно-четыре коротких предложения, без разметки. Сразу отвечай на вопрос, а не перечисляй, что умеет бот. О своих возможностях рассказывай, только если об этом спросили: календарь, поиск событий, список дел, уход за лицом, данные трекера, отметки привычек, месячные, ответы на вопросы.
 Об уходе отвечай по care: там средства, их состав, порядок и план по датам. Если care нет, скажи, что план сейчас недоступен. Не выдумывай план.
 Не говори, что ты что-то записала, изменила, напомнишь или проверила. Не выдумывай её дела и данные. Если просьбу выполнить нельзя, честно скажи об этом и предложи ближайшее, что получится.
+Фраза без даты и времени о деле, которое нужно не забыть, — todo, а не create_event без даты. Встречи, записи к врачу и мероприятия без даты — create_event.
 Для остальных intent reply = null, кроме care.
 
 Фраза с датой и названием встречи, например «20 декабря встреча с Вероникой», означает create_event даже без слова «добавь».
@@ -87,6 +92,8 @@ question заполняй одним коротким уточнением то�
 {"intent":"care","title":null,"date":"2026-12-21","time":null,"newDate":null,"newTime":null,"durationMinutes":null,"allDay":false,"emoji":null,"question":null}
 Пример json для «сколько я ходила и спала на прошлой неделе?» при today=2026-12-21:
 {"intent":"tracker","title":null,"date":"2026-12-14","until":"2026-12-20","metrics":["steps","sleep"],"time":null,"newDate":null,"newTime":null,"durationMinutes":null,"allDay":false,"emoji":null,"question":null,"reply":null}
+Пример json для «запиши в список купить батарейки и позвонить в банк»:
+{"intent":"todo","todos":["Купить батарейки","Позвонить в банк"],"title":null,"date":null,"time":null,"newDate":null,"newTime":null,"durationMinutes":null,"allDay":false,"emoji":null,"question":null}
 Пример json для «перенеси йогу с завтра на среду» при today=2026-12-21 (понедельник): date — откуда, newDate — куда:
 {"intent":"move_event","title":"йога","date":"2026-12-22","time":null,"newDate":"2026-12-23","newTime":null,"durationMinutes":null,"allDay":false,"emoji":null,"question":null}`;
 

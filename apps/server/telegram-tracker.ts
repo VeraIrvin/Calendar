@@ -26,17 +26,12 @@ async function readDay(date: string) {
 }
 type Day = Awaited<ReturnType<typeof readDay>>;
 
-const secureOrigin = () => process.env.PLANNER_ORIGIN?.startsWith('https://') ? process.env.PLANNER_ORIGIN : undefined;
+export const secureOrigin = () => process.env.PLANNER_ORIGIN?.startsWith('https://') ? process.env.PLANNER_ORIGIN : undefined;
 
 /** Telegram opens Mini Apps only over HTTPS, so there is no button in local runs. */
 export function emotionsUrl(date?: string) {
   const origin = secureOrigin();
   return origin && `${origin}/calendar/emotions${date ? '?date=' + date : ''}`;
-}
-
-export function todoUrl() {
-  const origin = secureOrigin();
-  return origin && origin + '/calendar/todo';
 }
 
 function keyboard(date: string, habits: Habit[], emotions: boolean): Button[][] {

@@ -10,11 +10,13 @@ type Row = { id: string; title: string; created_at: Date; done_at: Date | null }
 const todo = ({ id, title, created_at, done_at }: Row) =>
   ({ id, title, createdAt: created_at.toISOString(), doneAt: done_at?.toISOString() ?? null });
 
+export async function readTodos() {
+  const { rows } = await pool.query<Row>('SELECT id, title, created_at, done_at FROM planner_todo');
+  return sortTodos(rows.map(todo));
+}
+
 export async function registerTodo(app: FastifyInstance) {
-  app.get('/todo', async () => {
-    const { rows } = await pool.query<Row>('SELECT id, title, created_at, done_at FROM planner_todo');
-    return { items: sortTodos(rows.map(todo)) };
-  });
+  app.get('/todo', async () => ({ items: await readTodos() }));
 
   // The page picks the id, so a repeated request does not add the item twice.
   app.post('/todo', async (request, reply) => {

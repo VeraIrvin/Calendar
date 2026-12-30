@@ -1340,6 +1340,29 @@ test('Telegram Mini App reaches only emotions and the to-do list with fresh laun
   assert.equal(await read(sign(42)), 401);
 });
 
+test('to-do items from the chat are saved once and can be taken back', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const update = 900_000_000_000 + Math.floor(Math.random() * 1e9);
+  const word = 'Лоокапумдело';
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_todo WHERE title LIKE $1', [word + '%']);
+    await pool.query('DELETE FROM planner_telegram_command WHERE update_id=$1', [update]);
+  });
+  const ask = (todos: string[]) => executeTelegramCommand(update, { intent: 'todo', todos, title: null, date: null, time: null,
+    newDate: null, newTime: null, durationMinutes: null, allDay: false, question: null }, true);
+  const saved = async () => (await pool.query('SELECT title FROM planner_todo WHERE title LIKE $1 ORDER BY created_at DESC', [word + '%'])).rows.map(row => row.title);
+  const added = await ask([word + ' один', word + ' два']);
+  assert.match(added.text, /Записала в список:\n• Лоокапумдело один\n• Лоокапумдело два/);
+  assert.ok(JSON.stringify(added.keyboard).includes('undo:' + update));
+  assert.match((await ask([word + ' один'])).text, /уже обработана/);
+  assert.deepEqual(await saved(), [word + ' один', word + ' два']);
+  assert.match((await ask([])).text, /В списке дел:[^]*Лоокапумдело один/);
+  assert.match((await telegramDecision(update, 'undo')).text, /Убрала/);
+  assert.deepEqual(await saved(), []);
+  assert.match((await telegramDecision(update, 'undo')).text, /не действует/);
+});
+
 test('to-do items move below the open ones when done and can be reopened or removed', async t => {
   assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
   await migrate();

@@ -10,6 +10,8 @@ import { undoCycle } from './telegram-cycle.js';
 import type { CycleAction } from './telegram-cycle.js';
 import { trackerSummary } from './telegram-lookup.js';
 import { markNamedHabit } from './telegram-tracker.js';
+import { addTodos, showTodos, undoTodos } from './telegram-todo.js';
+import type { TodoAction } from './telegram-todo.js';
 import { careAnswer } from './telegram-care.js';
 import { mentions } from './telegram-intent.js';
 import type { Draft } from './telegram-intent.js';
@@ -18,7 +20,7 @@ type Action = { kind: 'create'; id: string; event: EventInput }
   | { kind: 'move'; original: Entry; event: EventInput }
   | { kind: 'cancel'; original: Entry };
 type Overlap = { id: string; version: number; label: string };
-type Record = { action: Action | CycleAction; overlaps: Overlap[]; revision: number; state: 'pending' | 'saved' | 'skipped' | 'undone'; result: Answer | null; expired: boolean };
+type Record = { action: Action | CycleAction | TodoAction; overlaps: Overlap[]; revision: number; state: 'pending' | 'saved' | 'skipped' | 'undone'; result: Answer | null; expired: boolean };
 export type Button = { text: string } & ({ callback_data: string } | { url: string } | { web_app: { url: string } });
 export type Answer = { text: string; buttons?: { text: string; callback_data: string }[]; keyboard?: Button[][]; clarify?: boolean; photo?: string };
 
@@ -172,6 +174,7 @@ export async function executeTelegramCommand(update: number, draft: Draft, voice
     const until = draft.until && draft.until > from ? draft.until : from;
     return { text: await trackerSummary(draft.metrics?.length ? [...new Set(draft.metrics)] : ['steps', 'sleep', 'pulse', 'weight', 'habits'], from, until) };
   }
+  if (draft.intent === 'todo') return draft.todos?.length ? addTodos(update, draft.todos) : showTodos();
   if (draft.intent === 'mark_habit') return markNamedHabit(draft.title, draft.date ?? today().toString());
   if (!draft.title) return ask(draft.intent === 'find_event' ? 'Какое событие найти?' : 'Как называется событие?');
   if (draft.intent === 'find_event') return { text: await findEvents(draft.title) };
@@ -253,6 +256,13 @@ export function telegramDecision(update: number, decision: 'save' | 'skip' | 'un
       if (decision !== 'undo' || stored.state !== 'saved') return { text: 'Эта кнопка уже не действует.' };
       await undoCycle(client, action);
       const result = { text: action.marked ? 'Отметки о месячных сняты обратно.' : 'Отметки о месячных вернула.' };
+      await client.query("UPDATE planner_telegram_command SET state='undone', result=$2 WHERE update_id=$1", [update, result]);
+      return result;
+    }
+    if (action.kind === 'todo') {
+      if (decision !== 'undo' || stored.state !== 'saved') return { text: 'Эта кнопка уже не действует.' };
+      await undoTodos(client, action);
+      const result = { text: 'Убрала из списка.' };
       await client.query("UPDATE planner_telegram_command SET state='undone', result=$2 WHERE update_id=$1", [update, result]);
       return result;
     }

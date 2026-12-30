@@ -7,7 +7,8 @@ import { isGlued, separateKnownWords } from './telegram-spaces.js';
 import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
 import { executeCycleCommand, parseCycleText } from './telegram-cycle.js';
 import { sendDueDigests } from './telegram-digest.js';
-import { emotionsUrl, todoUrl, toggleHabit, trackerButton } from './telegram-tracker.js';
+import { emotionsUrl, toggleHabit, trackerButton } from './telegram-tracker.js';
+import { showTodos, todoUrl } from './telegram-todo.js';
 import { careContext } from './telegram-care.js';
 import type { Recent } from './telegram-intent.js';
 import type { Answer } from './telegram-calendar.js';
@@ -119,10 +120,9 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
       followUp = undefined;
       return { text: 'Открывай и отмечай.', keyboard: [[{ text: '💛 Отметить эмоции', web_app: { url } }]] };
     }
-    const listUrl = todoUrl();
-    if (listUrl && /^\/?(?:(?:мой |покажи |открой )?список(?: дел)?|ту ?ду|to-?do)[.!?]?$/i.test(text)) {
+    if (/^\/?(?:(?:мой |покажи |открой )?список(?: дел)?|ту ?ду|to-?do)[.!?]?$/i.test(text)) {
       followUp = undefined;
-      return { text: 'Вот твой список.', keyboard: [[{ text: '📝 Список дел', web_app: { url: listUrl } }]] };
+      return showTodos();
     }
     const cycle = parseCycleText(text, sentOn, pendingCycle);
     cycleQuestion = undefined;
@@ -135,7 +135,7 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
     }
     if (text.startsWith('/')) {
       followUp = undefined;
-      return { text: 'Пиши как удобно. Покажу и поменяю дела в календаре, найду событие, пришлю уход за лицом, расскажу про шаги, сон, вес и привычки, отмечу месячные. На остальное просто отвечу. Текст и голосовые для разбора отправляются в DeepSeek. Перед записью из голосового покажу, что услышала, и попрошу подтвердить.' };
+      return { text: 'Пиши как удобно. Покажу и поменяю дела в календаре, найду событие, запишу мелочи в список дел, пришлю уход за лицом, расскажу про шаги, сон, вес и привычки, отмечу месячные. На остальное просто отвечу. Текст и голосовые для разбора отправляются в DeepSeek. Перед записью из голосового покажу, что услышала, и попрошу подтвердить.' };
     }
     const context = followUp && followUp.expires > Date.now() ? followUp : undefined;
     const date = context?.date ?? sentOn.toString();
@@ -153,7 +153,7 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
       metrics: draft.metrics, reply: draft.reply }, expires: Date.now() + 10 * 60_000 };
     const heardVoice = !!voice || !!context?.voice;
     const result = await executeTelegramCommand(update, draft, heardVoice);
-    if (draft.intent === 'create_event' && !result.clarify && /напомни/i.test(text)) result.text += '\n\nСигнала в это время не пришлю, бот пока так не умеет.';
+    if ((draft.intent === 'create_event' || draft.intent === 'todo') && !result.clarify && /напомни/i.test(text)) result.text += '\n\nСигнала не пришлю, бот пока так не умеет.';
     followUp = result.clarify ? {
       previousCommand: [context?.previousCommand, text].filter(Boolean).join('\n').slice(-3000),
       question: result.text, date, voice: heardVoice, expires: Date.now() + 10 * 60_000,
