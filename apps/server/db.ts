@@ -317,6 +317,16 @@ const migrations = [`
     created_at timestamptz NOT NULL DEFAULT now(),
     done_at timestamptz
   );
+`, `
+  CREATE TABLE planner_reminder (
+    id uuid PRIMARY KEY,
+    body text NOT NULL,
+    due_at timestamptz NOT NULL,
+    repeat text CHECK (repeat IN ('day', 'week')),
+    sent_at timestamptz,
+    last_sent_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
 `];
 
 export async function migrate() {

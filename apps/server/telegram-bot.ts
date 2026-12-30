@@ -9,6 +9,7 @@ import { executeCycleCommand, parseCycleText } from './telegram-cycle.js';
 import { sendDueDigests } from './telegram-digest.js';
 import { emotionsUrl, toggleHabit, trackerButton } from './telegram-tracker.js';
 import { showTodos, todoUrl } from './telegram-todo.js';
+import { lastReminder, sendDueReminders } from './telegram-reminders.js';
 import { careContext } from './telegram-care.js';
 import type { Recent } from './telegram-intent.js';
 import type { Answer } from './telegram-calendar.js';
@@ -135,7 +136,7 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
     }
     if (text.startsWith('/')) {
       followUp = undefined;
-      return { text: 'Пиши как удобно. Покажу и поменяю дела в календаре, найду событие, запишу мелочи в список дел, пришлю уход за лицом, расскажу про шаги, сон, вес и привычки, отмечу месячные. На остальное просто отвечу. Текст и голосовые для разбора отправляются в DeepSeek. Перед записью из голосового покажу, что услышала, и попрошу подтвердить.' };
+      return { text: 'Пиши как удобно. Покажу и поменяю дела в календаре, найду событие, запишу мелочи в список дел, напомню о чём попросишь, пришлю уход за лицом, расскажу про шаги, сон, вес и привычки, отмечу месячные. На остальное просто отвечу. Текст и голосовые для разбора отправляются в DeepSeek. Перед записью из голосового покажу, что услышала, и попрошу подтвердить.' };
     }
     const context = followUp && followUp.expires > Date.now() ? followUp : undefined;
     const date = context?.date ?? sentOn.toString();
@@ -144,6 +145,7 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
       ...(context ? { previousCommand: context.previousCommand, question: context.question } : {}),
       ...(!context && recent && recent.expires > Date.now() ? { recent: recent.exchange } : {}),
       now: Temporal.Now.zonedDateTimeISO(zone).toPlainTime().toString({ smallestUnit: 'minute' }),
+      lastReminder: await lastReminder(),
       care: await careContext(Temporal.PlainDate.from(date)),
     };
     const parse = () => parseTelegramIntent(text, key, date, details);
@@ -153,7 +155,6 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
       metrics: draft.metrics, reply: draft.reply }, expires: Date.now() + 10 * 60_000 };
     const heardVoice = !!voice || !!context?.voice;
     const result = await executeTelegramCommand(update, draft, heardVoice);
-    if ((draft.intent === 'create_event' || draft.intent === 'todo') && !result.clarify && /напомни/i.test(text)) result.text += '\n\nСигнала не пришлю, бот пока так не умеет.';
     followUp = result.clarify ? {
       previousCommand: [context?.previousCommand, text].filter(Boolean).join('\n').slice(-3000),
       question: result.text, date, voice: heardVoice, expires: Date.now() + 10 * 60_000,
@@ -171,6 +172,7 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
 
   async function digestLoop() {
     while (!signal.aborted) {
+      await sendDueReminders(send).catch(() => console.error('Не удалось отправить напоминание. Повторим через минуту.'));
       await sendDueDigests(send).catch(() => console.error('Не удалось отправить сводку. Повторим через минуту.'));
       await delay(60_000 - Date.now() % 60_000, undefined, { signal }).catch(() => undefined);
     }

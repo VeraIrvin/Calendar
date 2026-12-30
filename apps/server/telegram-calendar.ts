@@ -12,6 +12,8 @@ import { trackerSummary } from './telegram-lookup.js';
 import { markNamedHabit } from './telegram-tracker.js';
 import { addTodos, showTodos, undoTodos } from './telegram-todo.js';
 import type { TodoAction } from './telegram-todo.js';
+import { addReminder, cancelReminder, showReminders, undoReminder } from './telegram-reminders.js';
+import type { ReminderAction } from './telegram-reminders.js';
 import { careAnswer } from './telegram-care.js';
 import { mentions } from './telegram-intent.js';
 import type { Draft } from './telegram-intent.js';
@@ -20,14 +22,14 @@ type Action = { kind: 'create'; id: string; event: EventInput }
   | { kind: 'move'; original: Entry; event: EventInput }
   | { kind: 'cancel'; original: Entry };
 type Overlap = { id: string; version: number; label: string };
-type Record = { action: Action | CycleAction | TodoAction; overlaps: Overlap[]; revision: number; state: 'pending' | 'saved' | 'skipped' | 'undone'; result: Answer | null; expired: boolean };
+type Record = { action: Action | CycleAction | TodoAction | ReminderAction; overlaps: Overlap[]; revision: number; state: 'pending' | 'saved' | 'skipped' | 'undone'; result: Answer | null; expired: boolean };
 export type Button = { text: string } & ({ callback_data: string } | { url: string } | { web_app: { url: string } });
 export type Answer = { text: string; buttons?: { text: string; callback_data: string }[]; keyboard?: Button[][]; clarify?: boolean; photo?: string };
 
 const ask = (text: string): Answer => ({ text, clarify: true });
 const defaultDuration = 60;
 const moscow = ' по Москве';
-function dateLabel(date: string) {
+export function dateLabel(date: string) {
   const value = Temporal.PlainDate.from(date);
   return value.toLocaleString('ru-RU', { day: 'numeric', month: 'long',
     ...(value.year === today().year ? {} : { year: 'numeric' }) });
@@ -142,7 +144,7 @@ async function agendaRange(from: string, until: string) {
   return text.length > 4000 ? text.slice(0, text.lastIndexOf('\n', 3900)) + '\n\nДальше не поместилось, спроси про период покороче.' : text;
 }
 
-async function search(title: string, first: Temporal.PlainDate, last: Temporal.PlainDate) {
+export async function search(title: string, first: Temporal.PlainDate, last: Temporal.PlainDate) {
   const [from, until] = [first.toString(), last.toString()];
   return (await withCalendarMarkers(await calendarEntries(from, until), from, until))
     .filter(item => { const label = eventLabel(item); return mentions(label, title) || mentions(title, label); })
@@ -175,6 +177,15 @@ export async function executeTelegramCommand(update: number, draft: Draft, voice
     return { text: await trackerSummary(draft.metrics?.length ? [...new Set(draft.metrics)] : ['steps', 'sleep', 'pulse', 'weight', 'habits'], from, until) };
   }
   if (draft.intent === 'todo') return draft.todos?.length ? addTodos(update, draft.todos) : showTodos();
+  if (draft.intent === 'remind') {
+    const { text, inMinutes, beforeMinutes, repeat } = draft.reminder ?? {};
+    if (!text || draft.date || draft.time || inMinutes || beforeMinutes != null || repeat) return addReminder(update, draft);
+    // Without any time the thing is kept in the list instead of being lost behind a question.
+    const saved = await addTodos(update, [text.slice(0, 200)]);
+    return { ...saved, text: saved.text + '\n\nЕсли нужно напоминание, напиши когда, например «напомни об этом в 19:00».' };
+  }
+  if (draft.intent === 'show_reminders') return showReminders();
+  if (draft.intent === 'cancel_reminder') return cancelReminder(draft.title, !!draft.reminder?.all);
   if (draft.intent === 'mark_habit') return markNamedHabit(draft.title, draft.date ?? today().toString());
   if (!draft.title) return ask(draft.intent === 'find_event' ? 'Какое событие найти?' : 'Как называется событие?');
   if (draft.intent === 'find_event') return { text: await findEvents(draft.title) };
@@ -259,10 +270,11 @@ export function telegramDecision(update: number, decision: 'save' | 'skip' | 'un
       await client.query("UPDATE planner_telegram_command SET state='undone', result=$2 WHERE update_id=$1", [update, result]);
       return result;
     }
-    if (action.kind === 'todo') {
+    if (action.kind === 'todo' || action.kind === 'reminder') {
       if (decision !== 'undo' || stored.state !== 'saved') return { text: 'Эта кнопка уже не действует.' };
-      await undoTodos(client, action);
-      const result = { text: 'Убрала из списка.' };
+      if (action.kind === 'todo') await undoTodos(client, action);
+      else await undoReminder(client, action);
+      const result = { text: action.kind === 'todo' ? 'Убрала из списка.' : 'Напоминание убрала.' };
       await client.query("UPDATE planner_telegram_command SET state='undone', result=$2 WHERE update_id=$1", [update, result]);
       return result;
     }

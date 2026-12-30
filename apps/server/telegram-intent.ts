@@ -8,12 +8,19 @@ export const metrics = ['steps', 'sleep', 'pulse', 'weight', 'habits', 'emotions
 export type Metric = typeof metrics[number];
 const optional = <T extends z.ZodType>(schema: T) => schema.nullish().transform(value => value ?? null);
 const draftSchema = z.object({
-  intent: z.enum(['agenda', 'find_event', 'create_event', 'move_event', 'cancel_event', 'care', 'care_morning', 'care_evening', 'tracker', 'mark_habit', 'todo', 'talk']),
+  intent: z.enum(['agenda', 'find_event', 'create_event', 'move_event', 'cancel_event', 'care', 'care_morning', 'care_evening', 'tracker', 'mark_habit', 'todo', 'remind', 'show_reminders', 'cancel_reminder', 'talk']),
   title: optional(z.string().trim().min(1).max(120)),
   date: optional(day),
   until: day.nullish(),
   metrics: z.array(z.enum(metrics)).nullish(),
   todos: z.array(todoTitle).max(20).nullish(),
+  reminder: z.object({
+    text: z.string().trim().min(1).max(500).nullish(),
+    inMinutes: z.number().int().min(1).max(527_040).nullish(),
+    beforeMinutes: z.number().int().min(0).max(44_640).nullish(),
+    repeat: z.enum(['day', 'week']).nullish(),
+    all: z.boolean().nullish(),
+  }).nullish(),
   time: optional(time),
   newDate: optional(day),
   newTime: optional(time),
@@ -59,11 +66,20 @@ create_event, move_event, cancel_event — добавить, перенести,
 care — вопрос о плане домашнего ухода за лицом на день: чем мазаться, какие баночки, кислоты сегодня или ретиналь. care_morning — если прямо спрашивают про утренний уход, care_evening — про вечерний. Время суток сам не угадывай. date — день, без даты today. Сервер пришлёт картинку с баночками. Если картинки мало для ответа, добавь короткий ответ в reply. Запись к косметологу — событие, а не care.
 tracker — показать её данные за date или за период от date до until. metrics — список из: steps (шаги), sleep (сон), pulse (пульс), weight (вес), habits (привычки, отметки), emotions (эмоции, настроение), goals (накопления и другие цели года). «как я спала?» — sleep за today.
 mark_habit — она сообщает, что сделала привычку, или просит её отметить: «сделала цигун», «отметь медикьюб». title — название привычки, бренды латиницей: медикьюб → Medicube. date — день. Если фраза с будущей датой или временем, это create_event.
-todo — её список мелких дел без даты, отдельный от календаря: «запиши в список купить батарейки», «не забыть ответить Ане», «надо бы разобрать шкаф», «напомни купить молоко» без даты и времени. todos — массив записей, каждое дело отдельно: «в список батарейки и молоко» → ["Батарейки","Молоко"]. Пиши её словами, с заглавной буквы, без слов-команд и точки в конце, глагол сохраняй: «Купить батарейки». Если просит показать список («что у меня в списке дел?»), todos = []. Если просит записать, но не сказала что, задай question.
+todo — её список мелких дел без даты, отдельный от календаря: «запиши в список купить батарейки», «не забыть ответить Ане», «надо бы разобрать шкаф». todos — массив записей, каждое дело отдельно: «в список батарейки и молоко» → ["Батарейки","Молоко"]. Пиши её словами, с заглавной буквы, без слов-команд и точки в конце, глагол сохраняй: «Купить батарейки». Если просит показать список («что у меня в списке дел?»), todos = []. Если просит записать, но не сказала что, задай question.
 Если названы дата или время («завтра купить батарейки»), это create_event, кроме случая, когда она прямо говорит про список: тогда todo, а дату оставь в тексте записи. Отметить или удалить дело из списка бот не умеет, это делается в самом списке: ответь так через talk.
+remind — просит прислать ей напоминание и сказала когда: «напомни завтра в 15 позвонить маме», «напомни через 20 минут вытащить пирог», «напомни вечером про стирку», «напомни за час до маникюра». Слово «напомни» — всегда remind, а не create_event. Если не сказано когда, оставь date и time = null и не спрашивай. Заполни объект reminder:
+  text — о чём напомнить, её словами, с заглавной буквы, без «напомни» и без времени: «Позвонить маме». Если она отвечает на прошлое напоминание («напомни ещё раз через час», «напомни об этом позже»), возьми текст из lastReminder или recent.
+  inMinutes — если сказано «через …»: число минут, «через полтора часа» → 90. Тогда date и time = null.
+  beforeMinutes — если время отсчитывается от события в календаре: «за час до маникюра» → 60, title = "маникюр", text = "Маникюр через час". Тогда time = null, date — только если день назван.
+  repeat — "day" для «каждый день», "week" для «каждый понедельник», «раз в неделю». Для недели date — ближайший такой день. Другие повторы не поддерживаются: предложи эти в question.
+  Иначе заполни date и time. date = null, если день не назван. time = null, если назван только день. Утром — 09:00, днём — 13:00, вечером — 19:00, перед сном — 22:00. «В 7» без уточнения — ближайшие по now семь часов, утренние или вечерние.
+  Если просит напомнить о нескольких вещах в разное время, попроси в question написать их по одной.
+show_reminders — «какие у меня напоминания?», «о чём ты мне напомнишь?».
+cancel_reminder — отменить напоминание: «отмени напоминание про маму», «больше не напоминай про таблетки». title — ключевые слова напоминания или null, reminder.all = true для «отмени все напоминания».
 talk — всё остальное: приветствие, благодарность, совет, вопрос о средствах и их сочетании, общий вопрос, просьба, которую бот не умеет выполнять. Ответ целиком пиши в reply.
 
-reply — для talk обязателен. Пиши на «ты», тепло и по делу, одно-четыре коротких предложения, без разметки. Сразу отвечай на вопрос, а не перечисляй, что умеет бот. О своих возможностях рассказывай, только если об этом спросили: календарь, поиск событий, список дел, уход за лицом, данные трекера, отметки привычек, месячные, ответы на вопросы.
+reply — для talk обязателен. Пиши на «ты», тепло и по делу, одно-четыре коротких предложения, без разметки. Сразу отвечай на вопрос, а не перечисляй, что умеет бот. О своих возможностях рассказывай, только если об этом спросили: календарь, поиск событий, список дел, напоминания, уход за лицом, данные трекера, отметки привычек, месячные, ответы на вопросы.
 Об уходе отвечай по care: там средства, их состав, порядок и план по датам. Если care нет, скажи, что план сейчас недоступен. Не выдумывай план.
 Не говори, что ты что-то записала, изменила, напомнишь или проверила. Не выдумывай её дела и данные. Если просьбу выполнить нельзя, честно скажи об этом и предложи ближайшее, что получится.
 Фраза без даты и времени о деле, которое нужно не забыть, — todo, а не create_event без даты. Встречи, записи к врачу и мероприятия без даты — create_event.
@@ -94,6 +110,8 @@ question заполняй одним коротким уточнением то�
 {"intent":"tracker","title":null,"date":"2026-12-14","until":"2026-12-20","metrics":["steps","sleep"],"time":null,"newDate":null,"newTime":null,"durationMinutes":null,"allDay":false,"emoji":null,"question":null,"reply":null}
 Пример json для «запиши в список купить батарейки и позвонить в банк»:
 {"intent":"todo","todos":["Купить батарейки","Позвонить в банк"],"title":null,"date":null,"time":null,"newDate":null,"newTime":null,"durationMinutes":null,"allDay":false,"emoji":null,"question":null}
+Пример json для «напомни завтра в 15 позвонить маме» при today=2026-12-21:
+{"intent":"remind","reminder":{"text":"Позвонить маме","inMinutes":null,"beforeMinutes":null,"repeat":null},"title":null,"date":"2026-12-22","time":"15:00","newDate":null,"newTime":null,"durationMinutes":null,"allDay":false,"emoji":null,"question":null}
 Пример json для «перенеси йогу с завтра на среду» при today=2026-12-21 (понедельник): date — откуда, newDate — куда:
 {"intent":"move_event","title":"йога","date":"2026-12-22","time":null,"newDate":"2026-12-23","newTime":null,"durationMinutes":null,"allDay":false,"emoji":null,"question":null}`;
 
@@ -101,7 +119,7 @@ question заполняй одним коротким уточнением то�
 export type Recent = { message: string } & Pick<Draft, 'intent' | 'date' | 'until' | 'title' | 'metrics' | 'reply'>;
 
 export async function parseTelegramIntent(message: string, key: string, date = today().toString(),
-  context?: { previousCommand?: string; question?: string; recent?: Recent; now?: string; care?: object }): Promise<Draft> {
+  context?: { previousCommand?: string; question?: string; recent?: Recent; now?: string; care?: object; lastReminder?: string }): Promise<Draft> {
   const response = await fetch('https://api.deepseek.com/chat/completions', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },

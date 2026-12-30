@@ -8,6 +8,7 @@ import { buildApp } from './app.js';
 import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
 import { sendDueDigests } from './telegram-digest.js';
 import { cycleMessage, executeCycleCommand, parseCycleText } from './telegram-cycle.js';
+import { addReminder, cancelReminder, sendDueReminders, showReminders } from './telegram-reminders.js';
 import { toggleHabit, trackerQuestions } from './telegram-tracker.js';
 import { cycleBands, cycleStatus } from '../../packages/domain/cycle.js';
 import { groundedTitle } from './telegram-intent.js';
@@ -1338,6 +1339,72 @@ test('Telegram Mini App reaches only emotions and the to-do list with fresh laun
   assert.equal(await read(sign(7), '/todo'), 401);
   process.env.TELEGRAM_BOT_ENABLED = '';
   assert.equal(await read(sign(42)), 401);
+});
+
+test('reminders asked for in the chat arrive once at the named Moscow time', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const clear = () => pool.query('DELETE FROM planner_reminder');
+  await clear();
+  const base = 910_000_000_000 + Math.floor(Math.random() * 1e9);
+  let update = base;
+  t.after(async () => {
+    await clear();
+    await pool.query("DELETE FROM planner_event WHERE title='Лоокапумник'");
+    await pool.query('DELETE FROM planner_telegram_command WHERE update_id BETWEEN $1 AND $2', [base, base + 100]);
+  });
+  const at = (value: string) => Temporal.Instant.from(value + ':00+03:00');
+  const now = at('2092-07-10T15:00');
+  const add = (draft: Partial<Draft>) => addReminder(update++, { intent: 'remind', title: null, date: null, time: null, newDate: null,
+    newTime: null, durationMinutes: null, allDay: false, question: null, ...draft }, now);
+  const sent: string[] = [];
+  const send = async (answer: { text: string }) => { sent.push(answer.text); };
+  const text = 'Позвонить';
+  for (const [draft, expected] of [
+    [{ reminder: { text, inMinutes: 20 } }, /сегодня в 15:20/],
+    [{ reminder: { text }, date: '2092-07-11', time: '09:00' }, /завтра в 09:00/],
+    [{ reminder: { text }, time: '14:00' }, /завтра в 14:00/],
+    [{ reminder: { text }, date: '2092-07-10' }, /сегодня в 18:00/],
+    [{ reminder: { text }, date: '2092-07-15' }, /15 июля 2092.* в 10:00/],
+    [{ reminder: { text, repeat: 'day' }, time: '14:00' }, /каждый день в 14:00/],
+    [{ reminder: { text, repeat: 'day' } }, /каждый день в 10:00/],
+    [{ reminder: { text }, date: '2092-07-10', time: '14:00' }, /уже прошло/],
+    [{ reminder: { text } }, /Когда/],
+    [{ date: '2092-07-11' }, /О чём/],
+    [{ reminder: { text, beforeMinutes: 60 }, title: 'Нетакогослова' }, /Не нашла/],
+  ] as [Partial<Draft>, RegExp][]) assert.match((await add(draft)).text, expected);
+  await clear();
+
+  await executeTelegramCommand(update++, { intent: 'create_event', title: 'Лоокапумник', date: '2092-07-12', time: '19:00', newDate: null,
+    newTime: null, durationMinutes: 60, allDay: false, question: null });
+  assert.match((await add({ reminder: { text: 'Скоро', beforeMinutes: 60 }, title: 'лоокапумник', date: '2092-07-12' })).text, /12 июля 2092.* в 18:00/);
+  await clear();
+
+  await add({ reminder: { text: 'Пирог', inMinutes: 20 } });
+  await add({ reminder: { text: 'Таблетки', repeat: 'day' }, time: '16:00' });
+  assert.match((await showReminders(now)).text, /Пирог · сегодня в 15:20\n• Таблетки · каждый день в 16:00/);
+  await sendDueReminders(send, at('2092-07-10T15:19'));
+  assert.deepEqual(sent, []);
+  await assert.rejects(sendDueReminders(async () => { throw new Error('offline'); }, at('2092-07-10T15:20')));
+  await sendDueReminders(send, at('2092-07-10T15:21'));
+  await sendDueReminders(send, at('2092-07-10T15:22'));
+  assert.deepEqual(sent.splice(0), ['⏰ Пирог']);
+  await sendDueReminders(send, at('2092-07-10T16:00'));
+  await sendDueReminders(send, at('2092-07-10T16:01'));
+  await sendDueReminders(send, at('2092-07-12T18:00'));
+  await sendDueReminders(send, at('2092-07-13T15:59'));
+  assert.equal(sent.length, 2);
+  assert.match(sent[1], /⏰ Таблетки[^]*с опозданием/);
+  assert.match((await cancelReminder('маникюр', false, now)).text, /Не нашла/);
+  assert.match((await cancelReminder('таблетки', false, now)).text, /Больше не напомню/);
+  const listed = await executeTelegramCommand(update++, { intent: 'remind', reminder: { text: 'Лоокапумлампа' }, title: null, date: null, time: null,
+    newDate: null, newTime: null, durationMinutes: null, allDay: false, question: null });
+  assert.match(listed.text, /Записала в список: Лоокапумлампа[^]*напиши когда/);
+  assert.match((await telegramDecision(update - 1, 'undo')).text, /из списка/);
+  const undone = update;
+  await add({ reminder: { text }, date: '2092-07-15' });
+  assert.match((await telegramDecision(undone, 'undo')).text, /убрала/);
+  assert.match((await showReminders(now)).text, /нет/);
 });
 
 test('to-do items from the chat are saved once and can be taken back', async t => {
