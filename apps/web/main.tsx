@@ -14,6 +14,7 @@ import { MonthGrid, entriesForDay, unavailableOn } from './month-grid.js';
 import { MonthPicker } from './month-picker.js';
 import { Brand, cap, LogoutButton, monthLabel, MoscowClock } from './calendar-header.js';
 import { Dialog } from './dialog.js';
+import { TodoButton } from './todo.js';
 import { Tracker } from './goals.js';
 import { Schedule } from './schedule.js';
 import './style.css';
@@ -185,6 +186,7 @@ function Calendar({ signedOut }: { signedOut: () => void }) {
         <button className="primary new-event" aria-label="Новое событие" title="Новое событие" onClick={() => setEditor({})}>
           <Plus size={17} aria-hidden="true" /><span>Новое событие</span>
         </button>
+        <TodoButton unauthorized={signedOut} />
         <a className="icon section-link" href="/tracker" aria-label="Трекер целей" title="Трекер целей"><Mountain size={17} /></a>
         <SettingsButton unauthorized={signedOut} calendarChanged={() => setRevision(value => value + 1)} />
         <LogoutButton signedOut={signedOut} onError={setError} />

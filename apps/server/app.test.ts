@@ -1302,7 +1302,7 @@ test('Telegram evening questions cover only empty trackers and toggle marks in p
   assert.equal(await toggleHabit(`habit:${date}:${randomUUID()}`, [button], true), null);
 });
 
-test('Telegram Mini App reaches only emotions with fresh launch data signed for the owner', async t => {
+test('Telegram Mini App reaches only emotions and the to-do list with fresh launch data signed for the owner', async t => {
   assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
   await migrate();
   const date = '2091-03-04';
@@ -1334,8 +1334,43 @@ test('Telegram Mini App reaches only emotions with fresh launch data signed for 
   const written = await app.inject({ method: 'PUT', url: api + '/emotions/' + date, headers: { origin, authorization: sign(42) },
     payload: { version: 0, emotions: ['Радость', 'Нежность'] } });
   assert.equal(written.statusCode, 200);
+  assert.equal(await read(sign(42), '/todo'), 200);
+  assert.equal(await read(sign(7), '/todo'), 401);
   process.env.TELEGRAM_BOT_ENABLED = '';
   assert.equal(await read(sign(42)), 401);
+});
+
+test('to-do items move below the open ones when done and can be reopened or removed', async t => {
+  assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
+  await migrate();
+  const app = await buildApp({ origin });
+  const ids = [randomUUID(), randomUUID(), randomUUID()];
+  t.after(async () => {
+    await pool.query('DELETE FROM planner_todo WHERE id = ANY($1)', [ids]);
+    await app.close();
+  });
+  assert.equal((await app.inject({ url: api + '/todo' })).statusCode, 401);
+  assert.equal((await app.inject({ method: 'POST', url: api + '/todo', headers: { origin }, payload: { id: ids[0], title: 'Чужое' } })).statusCode, 401);
+  const login = await app.inject({ method: 'POST', url: api + '/auth/login',
+    headers: { origin }, payload: { username: 'tester', password: 'test-fixture-passphrase' } });
+  const headers = { origin, cookie: login.cookies[0].name + '=' + login.cookies[0].value };
+  const send = async (method: 'POST' | 'PUT' | 'DELETE', path: string, payload?: object) =>
+    (await app.inject({ method, url: api + '/todo' + path, headers, payload })).statusCode;
+  const order = async () => (await app.inject({ url: api + '/todo', headers })).json().items
+    .map((item: { id: typeof ids[number] }) => ids.indexOf(item.id)).filter((index: number) => index >= 0);
+  for (const [index, id] of ids.entries()) assert.equal(await send('POST', '', { id, title: `  Дело ${index} ` }), 204);
+  assert.equal(await send('POST', '', { id: ids[0], title: 'Повтор' }), 204);
+  for (const title of ['  ', 'я'.repeat(201)]) assert.equal(await send('POST', '', { id: randomUUID(), title }), 400);
+  assert.deepEqual(await order(), [2, 1, 0]);
+  assert.equal(await send('PUT', '/' + ids[2], { done: true }), 204);
+  assert.deepEqual(await order(), [1, 0, 2]);
+  assert.equal(await send('PUT', '/' + ids[1], { done: true }), 204);
+  assert.deepEqual(await order(), [0, 1, 2]);
+  assert.equal(await send('PUT', '/' + ids[2], { done: false }), 204);
+  assert.deepEqual(await order(), [2, 0, 1]);
+  assert.equal(await send('DELETE', '/' + ids[1]), 204);
+  assert.equal(await send('PUT', '/' + ids[1], { done: false }), 404);
+  assert.deepEqual(await order(), [2, 0]);
 });
 
 test('phrases about periods are understood locally', () => {

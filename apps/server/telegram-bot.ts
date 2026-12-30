@@ -7,7 +7,7 @@ import { isGlued, separateKnownWords } from './telegram-spaces.js';
 import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
 import { executeCycleCommand, parseCycleText } from './telegram-cycle.js';
 import { sendDueDigests } from './telegram-digest.js';
-import { emotionsUrl, toggleHabit, trackerButton } from './telegram-tracker.js';
+import { emotionsUrl, todoUrl, toggleHabit, trackerButton } from './telegram-tracker.js';
 import { careContext } from './telegram-care.js';
 import type { Recent } from './telegram-intent.js';
 import type { Answer } from './telegram-calendar.js';
@@ -119,6 +119,11 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
       followUp = undefined;
       return { text: 'Открывай и отмечай.', keyboard: [[{ text: '💛 Отметить эмоции', web_app: { url } }]] };
     }
+    const listUrl = todoUrl();
+    if (listUrl && /^\/?(?:(?:мой |покажи |открой )?список(?: дел)?|ту ?ду|to-?do)[.!?]?$/i.test(text)) {
+      followUp = undefined;
+      return { text: 'Вот твой список.', keyboard: [[{ text: '📝 Список дел', web_app: { url: listUrl } }]] };
+    }
     const cycle = parseCycleText(text, sentOn, pendingCycle);
     cycleQuestion = undefined;
     if (cycle) {
@@ -171,10 +176,10 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
     }
   }
   const digest = digestLoop();
-  const menuUrl = emotionsUrl();
+  const menuUrl = todoUrl();
   if (menuUrl) void telegram('setChatMenuButton', {
-    chat_id: chat, menu_button: { type: 'web_app', text: 'Эмоции', web_app: { url: menuUrl } },
-  }).catch(() => console.error('Не удалось добавить кнопку «Эмоции» в чат.'));
+    chat_id: chat, menu_button: { type: 'web_app', text: 'Дела', web_app: { url: menuUrl } },
+  }).catch(() => console.error('Не удалось добавить кнопку «Дела» в чат.'));
 
   let offset: number | undefined;
   console.log('Бот ждёт новые сообщения от владелицы в личном чате.');

@@ -15,6 +15,7 @@ import { calendarEntries, insertEvent, updateEvent, deleteEvent } from './calend
 import { registerSeries } from './series.js';
 import { registerGoals } from './goals.js';
 import { registerEmotions } from './emotions.js';
+import { registerTodo } from './todo.js';
 import { telegramOwnerRequest } from './telegram-auth.js';
 import { readCycle, registerCycle } from './cycle.js';
 import { picoocEndpoint, registerPicoocIngest, registerWeight } from './weight.js';
@@ -51,7 +52,7 @@ const publicScheduleResponse = {
   },
 };
 
-const telegramRoutes = new Set([prefix + '/emotions', prefix + '/emotions/:date']);
+const telegramRoutes = new Set(['/emotions', '/emotions/:date', '/todo', '/todo/:id'].map(route => prefix + route));
 
 const invalid = (reply: FastifyReply, message = 'Проверь данные и попробуй снова.') =>
   reply.code(400).send({ message });
@@ -157,7 +158,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
     await api.register(async calendar => {
       const currentDay = () => now().toZonedDateTimeISO(zone).toPlainDate();
       calendar.addHook('preHandler', async (request, reply) => {
-        // The Telegram Mini App signs in with its launch data and reaches nothing but emotions.
+        // The Telegram Mini App signs in with its launch data and reaches nothing but emotions and the to-do list.
         if (telegramRoutes.has(request.routeOptions.url ?? '') && telegramOwnerRequest(request.headers.authorization)) return;
         if (!await session(request)) return reply.code(401).send({ message: 'Войди, чтобы открыть календарь.' });
       });
@@ -199,6 +200,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
       await registerSeries(calendar);
       await registerCalendarSettings(calendar);
       await registerEmotions(calendar);
+      await registerTodo(calendar);
       await registerCycle(calendar, currentDay);
       await registerWeight(calendar, now);
       await registerHealthDays(calendar, currentDay);
@@ -210,7 +212,7 @@ export async function buildApp({ origin, originAliases = [], web = false, log = 
     await app.register(files, { root: resolve('dist/web'), prefix: '/calendar/', index: false });
     app.get('/calendar', (_request, reply) => reply.redirect('/calendar/'));
     app.get('/calendar/', (_request, reply) => reply.header('Cache-Control', 'no-cache').sendFile('index.html'));
-    app.get('/calendar/emotions', (_request, reply) =>
+    for (const page of ['/calendar/emotions', '/calendar/todo']) app.get(page, (_request, reply) =>
       reply.header('Cache-Control', 'no-cache').header('X-Robots-Tag', 'noindex').sendFile('emotions.html'));
     app.get('/tracker/', (_request, reply) => reply.redirect('/tracker'));
     app.get('/tracker', (_request, reply) =>

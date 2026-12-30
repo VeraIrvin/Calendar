@@ -310,6 +310,13 @@ const migrations = [`
     high smallint,
     updated_at timestamptz NOT NULL
   );
+`, `
+  CREATE TABLE planner_todo (
+    id uuid PRIMARY KEY,
+    title text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    done_at timestamptz
+  );
 `];
 
 export async function migrate() {

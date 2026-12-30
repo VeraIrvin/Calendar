@@ -1,0 +1,20 @@
+.todo { display: grid; gap: 10px; padding: 1px 19px 19px; }
+.todo-form { display: flex; gap: 6px; }
+.todo-form input { flex: 1; min-width: 0; }
+.todo-form .primary { flex: none; width: 42px; min-height: 42px; padding: 0; }
+.todo-empty { padding-block: 9px; color: var(--muted); font-size: 14px; }
+.todo-list { list-style: none; margin: 0; padding: 0; }
+.todo-list li { display: flex; align-items: center; min-height: 44px; border-top: 1px solid var(--line); }
+.todo-list li:first-child { border-top: 0; }
+.todo-list label { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 10px; padding: 11px 2px; line-height: 1.35; cursor: pointer; }
+.todo-list label span { min-width: 0; overflow-wrap: anywhere; }
+.todo-list input { appearance: none; flex: none; display: grid; place-items: center; width: 20px; height: 20px; min-height: 0; margin: 1px 0 0; padding: 0; border-color: var(--muted); cursor: pointer; }
+.todo-list input:checked { background: var(--ink); border-color: var(--ink); color: white; }
+.todo-list input:checked::before { content: ''; width: 6px; height: 11px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+.todo-list .done span { color: var(--muted); text-decoration: line-through; }
+.todo-list .icon { color: var(--muted); }
+
+.mini-tabs { display: flex; gap: 3px; margin: 0 11px 12px; padding: 3px; background: var(--soft); }
+.mini-tabs button { flex: 1; min-height: 38px; border: 0; background: transparent; font-weight: 620; font-size: 15px; }
+.mini-tabs [aria-pressed=true] { background: white; }
+.mini-todo h1 { padding: 4px 19px 12px; font-size: 24px; }

@@ -34,6 +34,11 @@ export function emotionsUrl(date?: string) {
   return origin && `${origin}/calendar/emotions${date ? '?date=' + date : ''}`;
 }
 
+export function todoUrl() {
+  const origin = secureOrigin();
+  return origin && origin + '/calendar/todo';
+}
+
 function keyboard(date: string, habits: Habit[], emotions: boolean): Button[][] {
   const rows: Button[][] = habits.map(habit => [{
     text: `${habit.done ? '✅' : '⬜️'} ${habit.emoji ? habit.emoji + ' ' : ''}${habit.title}`, callback_data: `habit:${date}:${habit.id}`,

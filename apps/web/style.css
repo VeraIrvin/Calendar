@@ -283,6 +283,10 @@ input[type=date], input[type=time] { min-width: 0; }
 @media (min-width: 430px) and (max-width: 660px) {
   .calendar-week { --marker-columns: 3; }
 }
+@media (max-width: 480px) {
+  .primary.new-event { width: 36px; padding: 0; flex: none; }
+  .primary.new-event span { display: none; }
+}
 @media (max-width: 430px) {
   .schedule-slot span { display: block; }
   :root { --calendar-event-font-size: 10px; }
@@ -299,7 +303,5 @@ input[type=date], input[type=time] { min-width: 0; }
   .site-bar .brand { gap: 4px; font-size: 16px; }
   .profile .icon { width: 32px; }
   .page-header h1 { font-size: clamp(18px, 5.7vw, 20px); }
-  .primary.new-event { width: 36px; padding: 0; flex: none; }
-  .primary.new-event span { display: none; }
   .palette-intensity .event-marker { display: none; }
 }

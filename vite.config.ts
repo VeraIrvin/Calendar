@@ -10,7 +10,7 @@ export default defineConfig({
     configureServer(server) {
       server.middlewares.use((request, _response, next) => {
         if (/^\/(?:schedule|tracker)\/?(?:\?|$)/.test(request.url ?? '')) request.url = '/calendar/';
-        if (/^\/calendar\/emotions(?:\?|$)/.test(request.url ?? '')) request.url = '/calendar/emotions.html';
+        if (/^\/calendar\/(?:emotions|todo)(?:\?|$)/.test(request.url ?? '')) request.url = '/calendar/emotions.html';
         next();
       });
     },
