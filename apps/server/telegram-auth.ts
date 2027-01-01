@@ -19,9 +19,9 @@ export function isOwnerLaunch(initData: string, token: string, owner: number, no
   try { return signedUser.parse(JSON.parse(fields.get('user') ?? '')).id === owner; } catch { return false; }
 }
 
-/** Reads `Authorization: tma <launch data>`. Disabled unless the bot runs in this process. */
+/** Reads `Authorization: tma <launch data>`. Disabled without the bot token and the owner. */
 export function telegramOwnerRequest(authorization: string | undefined) {
-  const { TELEGRAM_BOT_ENABLED: enabled, TELEGRAM_BOT_TOKEN: token, TELEGRAM_OWNER_ID: owner } = process.env;
-  if (enabled !== '1' || !token || !owner || !authorization?.startsWith('tma ')) return false;
+  const { TELEGRAM_BOT_TOKEN: token, TELEGRAM_OWNER_ID: owner } = process.env;
+  if (!token || !owner || !authorization?.startsWith('tma ')) return false;
   return isOwnerLaunch(authorization.slice(4), token, Number(owner));
 }

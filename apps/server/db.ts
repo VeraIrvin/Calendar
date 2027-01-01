@@ -10,6 +10,16 @@ export const pool = new Pool({
   max: 5,
   connectionTimeoutMillis: 5000,
 });
+// An idle connection that breaks would otherwise stop the process. The pool opens a new one when needed.
+pool.on('error', () => console.error('Соединение с базой прервалось.'));
+
+/** Tells a lost or refused connection from a failed query. */
+export function databaseUnavailable(error: unknown) {
+  if (!(error instanceof Error)) return false;
+  const code = 'code' in error ? String(error.code) : '';
+  return /^(?:ECONN(?:REFUSED|RESET)|EPIPE|ETIMEDOUT|57P0[1-3]|08\w{3})$/.test(code)
+    || /^(?:Connection terminated|timeout exceeded when trying to connect)/.test(error.message);
+}
 
 export async function transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
@@ -342,4 +352,10 @@ export async function migrate() {
       await client.query('INSERT INTO planner_migration(id) VALUES ($1)', [index + 1]);
     }
   });
+}
+
+/** Whether the database already has every migration this version knows. The bot only waits for them, the app applies them. */
+export async function schemaReady() {
+  const { rows } = await pool.query<{ last: number | null }>('SELECT max(id) AS last FROM planner_migration');
+  return (rows[0]?.last ?? 0) >= migrations.length;
 }

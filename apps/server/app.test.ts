@@ -15,7 +15,8 @@ import { groundedTitle } from './telegram-intent.js';
 import { careAnswer } from './telegram-care.js';
 import type { Draft } from './telegram-intent.js';
 import { isGlued, sameLetters, separateKnownWords } from './telegram-spaces.js';
-import { migrate, pool } from './db.js';
+import { Pool } from 'pg';
+import { databaseUnavailable, migrate, pool, schemaReady } from './db.js';
 import { asInstant, monthGrid } from '../../packages/domain/calendar.js';
 import type { Entry } from '../../packages/domain/calendar.js';
 import { moneyProgress } from '../../packages/domain/goals.js';
@@ -1309,10 +1310,10 @@ test('Telegram Mini App reaches only emotions and the to-do list with fresh laun
   await migrate();
   const date = '2091-03-04';
   const saved = { ...process.env };
-  Object.assign(process.env, { TELEGRAM_BOT_ENABLED: '1', TELEGRAM_BOT_TOKEN: '123:fixture', TELEGRAM_OWNER_ID: '42' });
+  Object.assign(process.env, { TELEGRAM_BOT_TOKEN: '123:fixture', TELEGRAM_OWNER_ID: '42' });
   const app = await buildApp({ origin });
   t.after(async () => {
-    for (const key of ['TELEGRAM_BOT_ENABLED', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_OWNER_ID']) {
+    for (const key of ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_OWNER_ID']) {
       if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
     }
     await pool.query('DELETE FROM planner_emotion_day WHERE recorded_on=$1', [date]);
@@ -1338,7 +1339,7 @@ test('Telegram Mini App reaches only emotions and the to-do list with fresh laun
   assert.equal(written.statusCode, 200);
   assert.equal(await read(sign(42), '/todo'), 200);
   assert.equal(await read(sign(7), '/todo'), 401);
-  process.env.TELEGRAM_BOT_ENABLED = '';
+  process.env.TELEGRAM_BOT_TOKEN = '';
   assert.equal(await read(sign(42)), 401);
 });
 
@@ -1553,4 +1554,16 @@ test('Telegram marks and clears period days and undo touches only what changed',
   const later = Temporal.PlainDate.from('1950-05-10');
   assert.match((await executeCycleCommand(baseId + 4, parseCycleText('месячные закончились', later)!, later)).text, /6–9 мая/);
   assert.equal(await stored(), '05 06 07 08 09');
+});
+
+test('a lost planner database is told apart from a failed query', async () => {
+  const closed = new Pool({ host: '127.0.0.1', port: 1 });
+  const refused = await closed.query('SELECT 1').catch((error: unknown) => error);
+  await closed.end();
+  assert.equal(databaseUnavailable(refused), true);
+  assert.equal(databaseUnavailable(new Error('Connection terminated unexpectedly')), true);
+  const invalid = await pool.query('SELECT missing_column').catch((error: unknown) => error);
+  assert.equal(databaseUnavailable(invalid), false);
+  await migrate();
+  assert.equal(await schemaReady(), true);
 });

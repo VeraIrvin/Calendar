@@ -20,6 +20,8 @@ services:
     env_file: /srv/planner/.config/planner/db.env
     ports:
       - "172.18.0.1:18080:3000"
+      # Only for the bot, which connects through an SSH tunnel.
+      - "127.0.0.1:18432:5432"
     volumes:
       - planner-data:/var/lib/postgresql
     restart: unless-stopped

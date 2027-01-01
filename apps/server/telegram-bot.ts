@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Temporal } from '@js-temporal/polyfill';
 import { z } from 'zod';
 import { zone } from '../../packages/domain/calendar.js';
+import { databaseUnavailable } from './db.js';
 import { parseTelegramIntent, restoreSpaces, transcribeTelegramVoice } from './telegram-intent.js';
 import { isGlued, separateKnownWords } from './telegram-spaces.js';
 import { executeTelegramCommand, telegramDecision } from './telegram-calendar.js';
@@ -21,7 +22,9 @@ const configSchema = z.object({
   DEEPSEEK_API_KEY: z.string().trim().min(1),
 });
 
-/** Long-polls Telegram until the signal aborts. Never throws, so the web app keeps running without the bot. */
+const offline = 'Планер сейчас не отвечает. Повтори чуть позже.';
+
+/** Long-polls Telegram until the signal aborts. */
 export async function runTelegramBot(signal: AbortSignal): Promise<void> {
   const config = configSchema.safeParse(process.env);
   if (!config.success) {
@@ -197,7 +200,11 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
           const [decision, id, revision] = callback.data.data.split(':');
           if (decision !== 'save' && decision !== 'skip' && decision !== 'undo') continue;
           await telegram('answerCallbackQuery', { callback_query_id: callback.data.id }).catch(() => undefined);
-          await send(await telegramDecision(Number(id), decision, revision === undefined ? undefined : Number(revision)));
+          await send(await telegramDecision(Number(id), decision, revision === undefined ? undefined : Number(revision))
+            .catch((error: unknown) => {
+              if (databaseUnavailable(error)) return { text: offline };
+              throw error;
+            }));
           continue;
         }
         const mark = trackerCallbackSchema.safeParse(update.callback_query);
@@ -217,7 +224,10 @@ export async function runTelegramBot(signal: AbortSignal): Promise<void> {
         if (!message.success) continue;
         let result: Answer;
         try { result = await answer(update.update_id, message.data); }
-        catch { result = { text: 'Не удалось выполнить команду. Проверь день в календаре и попробуй ещё раз.' }; }
+        catch (error) {
+          result = { text: databaseUnavailable(error) ? offline
+            : 'Не удалось выполнить команду. Проверь день в календаре и попробуй ещё раз.' };
+        }
         await send(result);
       }
     } catch (error) {
