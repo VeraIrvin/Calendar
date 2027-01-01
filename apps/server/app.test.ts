@@ -1176,10 +1176,10 @@ test('Telegram morning digest goes out once from 9:00 Moscow time and retries af
   assert.doesNotMatch(texts[0], /Отпуск/);
 });
 
-test('Telegram sends one picture of evening care jars from 20:00 Moscow time, following the four-day cycle', async t => {
+test('Telegram sends one picture of evening care jars from 20:00 Moscow time, following the eight-day cycle', async t => {
   assert.match(process.env.PLANNER_DB_NAME ?? '', /_test$/, 'Use a dedicated test database.');
   await migrate();
-  const days = ['2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31'];
+  const days = ['2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04'];
   const clear = () => pool.query("DELETE FROM planner_telegram_digest WHERE kind='care' AND day = ANY($1::date[])", [days]);
   await clear();
   t.after(clear);
@@ -1190,7 +1190,7 @@ test('Telegram sends one picture of evening care jars from 20:00 Moscow time, fo
   assert.equal(photos.length, 0);
   await assert.rejects(sendDueDigests(async () => { throw new Error('offline'); }, at(days[0], '20:00')));
   for (const day of days) for (const time of ['20:01', '20:02']) await sendDueDigests(send, at(day, time));
-  assert.deepEqual(photos.map(url => url.split('?')[0]), [2, 3, 0, 1, 2].map(n => `https://verairvin.com/cosmetics/evening-${n}.png`));
+  assert.deepEqual(photos.map(url => url.split('?')[0]), [6, 7, 0, 1, 2, 3, 4, 5, 6].map(n => `https://verairvin.com/cosmetics/evening-${n}.png`));
 });
 
 test('Telegram answers what to put on the face with the picture for the asked day and time', () => {
@@ -1198,10 +1198,10 @@ test('Telegram answers what to put on the face with the picture for the asked da
     const answer = careAnswer({ intent, date }, Temporal.Instant.from(`${now}:00+03:00`));
     return answer && [answer.photo?.match(/cosmetics\/(.+)\.png\?at=\d+$/)?.[1], answer.text];
   };
-  assert.deepEqual(ask('care', '2026-12-28', '2026-12-28T22:23'), ['evening-3', '']);
+  assert.deepEqual(ask('care', '2026-12-28', '2026-12-28T22:23'), ['evening-7', '']);
   assert.deepEqual(ask('care', null, '2026-12-28T09:00'), ['morning', '']);
-  assert.deepEqual(ask('care_evening', '2026-12-28', '2026-12-28T09:00'), ['evening-3', '']);
-  assert.deepEqual(ask('care', '2026-12-29', '2026-12-29T01:00'), ['evening-3', '']);
+  assert.deepEqual(ask('care_evening', '2026-12-28', '2026-12-28T09:00'), ['evening-7', '']);
+  assert.deepEqual(ask('care', '2026-12-29', '2026-12-29T01:00'), ['evening-7', '']);
   assert.deepEqual(ask('care', '2026-12-29', '2026-12-28T22:23'), ['evening-0', '29 декабря, вечер']);
   assert.deepEqual(ask('care_morning', '2026-12-29', '2026-12-28T22:23'), ['morning', '29 декабря, утро']);
   assert.equal(ask('agenda', '2026-12-28', '2026-12-28T22:23'), null);
