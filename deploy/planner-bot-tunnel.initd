@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# Private channel from the bot to the planner database.
+
+supervisor=supervise-daemon
+command=/usr/bin/ssh
+command_args="-F /etc/planner-bot/ssh.conf -N planner-database"
+command_user=planner-bot
+respawn_delay=5
+respawn_max=0
+
+depend() {
+	need net
+	after firewall ntpd
+}
